@@ -1,0 +1,63 @@
+const jwt = require('jsonwebtoken');
+const { getDb } = require('../config/db');
+
+const JWT_SECRET = process.env.JWT_SECRET || 'hotel_manager_secret_key_2026_dev';
+
+/**
+ * Middleware xac thuc JWT tu header Authorization: Bearer <token>.
+ */
+async function authenticateToken(req, res, next) {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const [scheme, token] = authHeader.split(' ');
+
+    if (scheme !== 'Bearer' || !token) {
+      return res.status(401).json({ message: 'Vui lòng đăng nhập để tiếp tục.' });
+    }
+
+    const decoded = jwt.verify(token, JWT_SECRET);
+    const db = await getDb();
+    const user = await db.get(
+      'SELECT id, full_name, email, phone, role, is_active, created_at FROM users WHERE id = ?',
+      [decoded.id]
+    );
+
+    if (!user) {
+      return res.status(401).json({ message: 'Tài khoản không tồn tại hoặc đã bị xóa.' });
+    }
+
+    if (Number(user.is_active) === 0) {
+      return res.status(401).json({
+        message: 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.',
+      });
+    }
+
+    req.user = user;
+    return next();
+  } catch (error) {
+    return res.status(401).json({ message: 'Phiên đăng nhập đã hết hạn hoặc không hợp lệ.' });
+  }
+}
+
+/**
+ * Middleware phan quyen linh hoat theo danh sach vai tro cho phep.
+ */
+function authorizeRoles(...roles) {
+  return (req, res, next) => {
+    if (!req.user || !roles.includes(req.user.role)) {
+      return res.status(403).json({
+        message: 'Bạn không có quyền truy cập chức năng này.',
+      });
+    }
+    return next();
+  };
+}
+
+const requireAdmin = authorizeRoles('admin');
+
+module.exports = {
+  authenticateToken,
+  authorizeRoles,
+  requireAdmin,
+  JWT_SECRET,
+};

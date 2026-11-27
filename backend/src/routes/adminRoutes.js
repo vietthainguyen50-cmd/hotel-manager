@@ -1,0 +1,52 @@
+const express = require('express');
+const {
+  getStats,
+  listAllBookings,
+  updateBookingStatus,
+  updateBookingPayment,
+  listAllRooms,
+  updateRoomStatus,
+  createRoom,
+  updateRoom,
+  deleteRoom,
+  listUsers,
+  createUser,
+  updateUserRole,
+  updateUserStatus,
+} = require('../controllers/adminController');
+const {
+  createRoomType,
+  updateRoomType,
+  deleteRoomType,
+} = require('../controllers/roomController');
+const { authenticateToken, authorizeRoles } = require('../middlewares/authMiddleware');
+
+const router = express.Router();
+
+router.use(authenticateToken);
+
+// Tong quan & Quan ly don dat phong + Trang thai phong (admin & staff)
+router.get('/stats', authorizeRoles('admin'), getStats);
+router.get('/bookings', authorizeRoles('admin', 'staff'), listAllBookings);
+router.patch('/bookings/:id/status', authorizeRoles('admin', 'staff'), updateBookingStatus);
+router.patch('/bookings/:id/payment', authorizeRoles('admin', 'staff'), updateBookingPayment);
+
+router.get('/rooms', authorizeRoles('admin', 'staff'), listAllRooms);
+router.patch('/rooms/:id/status', authorizeRoles('admin', 'staff'), updateRoomStatus);
+
+// Them / Sua / Xoa Phong & Loai phong (chi admin)
+router.post('/rooms', authorizeRoles('admin'), createRoom);
+router.put('/rooms/:id', authorizeRoles('admin'), updateRoom);
+router.delete('/rooms/:id', authorizeRoles('admin'), deleteRoom);
+
+router.post('/room-types', authorizeRoles('admin'), createRoomType);
+router.put('/room-types/:id', authorizeRoles('admin'), updateRoomType);
+router.delete('/room-types/:id', authorizeRoles('admin'), deleteRoomType);
+
+// Quan ly nguoi dung (chi admin)
+router.get('/users', authorizeRoles('admin'), listUsers);
+router.post('/users', authorizeRoles('admin'), createUser);
+router.patch('/users/:id/role', authorizeRoles('admin'), updateUserRole);
+router.patch('/users/:id/status', authorizeRoles('admin'), updateUserStatus);
+
+module.exports = router;

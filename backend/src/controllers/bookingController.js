@@ -1,0 +1,232 @@
+const { getDb, withTransaction } = require('../config/db');
+const {
+  calculateNights,
+  getTodayIsoDate,
+  parseIsoDateUtcMs,
+} = require('../utils/dateUtils');
+
+const VALID_PAYMENT_METHODS = ['cash', 'transfer', 'card'];
+
+/**
+ * POST /api/bookings
+ * Tao don dat phong moi: tu tinh total_price va kiem tra chong trung lich trong transaction.
+ */
+async function createBooking(req, res, next) {
+  try {
+    const roomId = Number(req.body.room_id);
+    const checkIn = String(req.body.check_in || '').trim();
+    const checkOut = String(req.body.check_out || '').trim();
+    const guestsCount = Number(req.body.guests_count);
+    const paymentMethod = String(req.body.payment_method || 'cash').trim();
+
+    if (!Number.isInteger(roomId) || roomId < 1) {
+      return res.status(400).json({ message: 'Phòng được chọn không hợp lệ.' });
+    }
+
+    if (!Number.isInteger(guestsCount) || guestsCount < 1) {
+      return res.status(400).json({ message: 'Số lượng khách phải là số nguyên từ 1 trở lên.' });
+    }
+
+    if (!VALID_PAYMENT_METHODS.includes(paymentMethod)) {
+      return res.status(400).json({ message: 'Phương thức thanh toán không hợp lệ.' });
+    }
+
+    if (parseIsoDateUtcMs(checkIn) === null || parseIsoDateUtcMs(checkOut) === null) {
+      return res.status(400).json({
+        message: 'Định dạng ngày nhận phòng hoặc ngày trả phòng không hợp lệ (YYYY-MM-DD).',
+      });
+    }
+
+    const today = getTodayIsoDate();
+    if (checkIn < today) {
+      return res.status(400).json({
+        message: 'Ngày nhận phòng không được nhỏ hơn ngày hôm nay.',
+      });
+    }
+
+    const nights = calculateNights(checkIn, checkOut);
+    if (nights === null || checkOut <= checkIn) {
+      return res.status(400).json({
+        message: 'Ngày trả phòng phải sau ngày nhận phòng ít nhất 1 ngày.',
+      });
+    }
+
+    const createdBooking = await withTransaction(async (db) => {
+      const room = await db.get(
+        `SELECT r.id, r.room_number, r.status, rt.base_price, rt.capacity, rt.name AS room_type_name
+         FROM rooms r
+         JOIN room_types rt ON r.room_type_id = rt.id
+         WHERE r.id = ?`,
+        [roomId]
+      );
+
+      if (!room) {
+        const err = new Error('Không tìm thấy phòng yêu cầu.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      if (room.status === 'maintenance') {
+        const err = new Error('Phòng này đang bảo trì, tạm thời không nhận đặt.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      if (guestsCount > room.capacity) {
+        const err = new Error(
+          `Phòng ${room.room_number} (${room.room_type_name}) chỉ chứa tối đa ${room.capacity} khách.`
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+
+      // Kiem tra trung lich phia server (chong dat trung)
+      const conflict = await db.get(
+        `SELECT id FROM bookings
+         WHERE room_id = ?
+           AND status NOT IN ('cancelled', 'completed')
+           AND ? < check_out
+           AND ? > check_in
+         LIMIT 1`,
+        [roomId, checkIn, checkOut]
+      );
+
+      if (conflict) {
+        const err = new Error(
+          'Phòng này đã có lịch đặt trùng với khoảng thời gian bạn chọn. Vui lòng chọn ngày hoặc phòng khác.'
+        );
+        err.statusCode = 409;
+        throw err;
+      }
+
+      const totalPrice = nights * room.base_price;
+
+      const bookingResult = await db.run(
+        `INSERT INTO bookings (user_id, room_id, check_in, check_out, guests_count, total_price, status)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
+        [req.user.id, roomId, checkIn, checkOut, guestsCount, totalPrice]
+      );
+
+      await db.run(
+        `INSERT INTO payments (booking_id, amount, method, status)
+         VALUES (?, ?, ?, 'unpaid')`,
+        [bookingResult.lastID, totalPrice, paymentMethod]
+      );
+
+      return db.get(
+        `SELECT
+           b.*,
+           r.room_number,
+           r.floor,
+           rt.name AS room_type_name,
+           rt.base_price,
+           rt.image_url,
+           p.method AS payment_method,
+           p.status AS payment_status,
+           p.paid_at
+         FROM bookings b
+         JOIN rooms r ON b.room_id = r.id
+         JOIN room_types rt ON r.room_type_id = rt.id
+         LEFT JOIN payments p ON p.booking_id = b.id
+         WHERE b.id = ?`,
+        [bookingResult.lastID]
+      );
+    });
+
+    return res.status(201).json({
+      message: 'Đặt phòng thành công! Đơn của bạn đang chờ quản trị viên xác nhận.',
+      booking: createdBooking,
+    });
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
+    return next(error);
+  }
+}
+
+/**
+ * GET /api/bookings/my
+ */
+async function getMyBookings(req, res, next) {
+  try {
+    const db = await getDb();
+    const bookings = await db.all(
+      `SELECT
+         b.*,
+         r.room_number,
+         r.floor,
+         rt.name AS room_type_name,
+         rt.base_price,
+         rt.image_url,
+         p.method AS payment_method,
+         p.status AS payment_status,
+         p.paid_at
+       FROM bookings b
+       JOIN rooms r ON b.room_id = r.id
+       JOIN room_types rt ON r.room_type_id = rt.id
+       LEFT JOIN payments p ON p.booking_id = b.id
+       WHERE b.user_id = ?
+       ORDER BY b.created_at DESC, b.id DESC`,
+      [req.user.id]
+    );
+
+    return res.json({ bookings });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
+ * PATCH /api/bookings/:id/cancel
+ */
+async function cancelBooking(req, res, next) {
+  try {
+    const bookingId = Number(req.params.id);
+    if (!Number.isInteger(bookingId) || bookingId < 1) {
+      return res.status(400).json({ message: 'Mã đơn đặt phòng không hợp lệ.' });
+    }
+
+    const updated = await withTransaction(async (db) => {
+      const booking = await db.get('SELECT * FROM bookings WHERE id = ?', [bookingId]);
+      if (!booking) {
+        const err = new Error('Không tìm thấy đơn đặt phòng.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      if (booking.user_id !== req.user.id && req.user.role !== 'admin') {
+        const err = new Error('Bạn không có quyền hủy đơn đặt phòng này.');
+        err.statusCode = 403;
+        throw err;
+      }
+
+      if (!['pending', 'confirmed'].includes(booking.status)) {
+        const err = new Error(
+          'Chỉ có thể hủy đơn ở trạng thái Chờ duyệt hoặc Đã xác nhận.'
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+
+      await db.run("UPDATE bookings SET status = 'cancelled' WHERE id = ?", [bookingId]);
+      return db.get('SELECT * FROM bookings WHERE id = ?', [bookingId]);
+    });
+
+    return res.json({
+      message: 'Đã hủy đơn đặt phòng thành công.',
+      booking: updated,
+    });
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
+    return next(error);
+  }
+}
+
+module.exports = {
+  createBooking,
+  getMyBookings,
+  cancelBooking,
+};

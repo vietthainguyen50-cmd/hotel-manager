@@ -1,0 +1,65 @@
+const path = require('path');
+const fs = require('fs');
+const sqlite3 = require('sqlite3');
+const { open } = require('sqlite');
+
+const DB_PATH = path.resolve(__dirname, '../../database/hotel.db');
+const SCHEMA_PATH = path.resolve(__dirname, '../../database/schema.sql');
+
+let dbInstance = null;
+let txQueue = Promise.resolve();
+
+/**
+ * Khoi tao va tra ve ket noi SQLite dung chung (Singleton).
+ * Tu dong bat PRAGMA foreign_keys = ON va tao bang tu schema.sql.
+ */
+async function getDb() {
+  if (dbInstance) {
+    return dbInstance;
+  }
+
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+
+  const db = await open({
+    filename: DB_PATH,
+    driver: sqlite3.Database,
+  });
+
+  await db.exec('PRAGMA foreign_keys = ON;');
+  await db.exec('PRAGMA busy_timeout = 5000;');
+
+  const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
+  await db.exec(schemaSql);
+
+  dbInstance = db;
+  return dbInstance;
+}
+
+/**
+ * Thuc thi callback ben trong mot transaction SQLite tuan tu hoa
+ * de tranh xung dot giao dich khi co nhieu request ghi dong thoi.
+ */
+function withTransaction(fn) {
+  const run = async () => {
+    const db = await getDb();
+    await db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = await fn(db);
+      await db.exec('COMMIT;');
+      return result;
+    } catch (error) {
+      try {
+        await db.exec('ROLLBACK;');
+      } catch (_) {
+        // Bo qua neu transaction da duoc dong truoc do
+      }
+      throw error;
+    }
+  };
+
+  const resultPromise = txQueue.then(run, run);
+  txQueue = resultPromise.catch(() => {});
+  return resultPromise;
+}
+
+module.exports = { getDb, withTransaction, DB_PATH, SCHEMA_PATH };
