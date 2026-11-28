@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -11,6 +11,24 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { getImageUrl } from '../utils/image';
+
+function NavUserAvatar({ avatarUrl }) {
+  const [failed, setFailed] = useState(false);
+
+  if (avatarUrl && !failed) {
+    return (
+      <img
+        src={getImageUrl(avatarUrl)}
+        alt=""
+        onError={() => setFailed(true)}
+        className="h-7 w-7 shrink-0 rounded-full border border-[#0194F3]/30 object-cover"
+      />
+    );
+  }
+
+  return <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />;
+}
 
 export default function Navbar() {
   const { user, isAuthenticated, isAdmin, isStaff, canAccessDashboard, logout } = useAuth();
@@ -88,7 +106,7 @@ export default function Navbar() {
       observer.disconnect();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [isAuthenticated, canAccessDashboard, user?.full_name, user?.role]);
+  }, [isAuthenticated, canAccessDashboard, user?.full_name, user?.role, user?.avatar_url]);
 
   const roleLabel = isAdmin ? 'Quản trị viên' : isStaff ? 'Lễ tân' : 'Khách hàng';
 
@@ -192,12 +210,20 @@ export default function Navbar() {
                 </>
               ) : (
                 <li className="flex flex-wrap items-center gap-2 border-t border-[#E5E7EB] pt-2 lg:border-t-0 lg:border-s lg:pt-0 lg:ps-3">
-                  <span className="inline-flex items-center gap-2 rounded-full bg-[#ECF8FF] px-3 py-1.5 text-xs font-semibold text-[#007CE8]">
-                    <User className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <NavLink
+                    to="/profile"
+                    onClick={closeMenuPopover}
+                    title="Hồ sơ cá nhân"
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-full bg-[#ECF8FF] px-3 py-1.5 text-xs font-semibold text-[#007CE8] no-underline transition hover:bg-[#0194F3]/15 aria-[current=page]:ring-2 aria-[current=page]:ring-[#0194F3]"
+                  >
+                    <NavUserAvatar
+                      key={user.avatar_url || 'default'}
+                      avatarUrl={user.avatar_url}
+                    />
                     <span>
                       {user.full_name} ({roleLabel})
                     </span>
-                  </span>
+                  </NavLink>
                   <button
                     type="button"
                     onClick={handleLogout}

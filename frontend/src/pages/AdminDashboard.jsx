@@ -23,6 +23,7 @@ import {
   Sparkles,
   Trash2,
   Unlock,
+  User,
   UserPlus,
   Users,
   X,
@@ -241,7 +242,16 @@ function SidebarContent({
             </button>
           )}
 
-          <div className="pt-2">
+          <div className="space-y-1.5 border-t border-[#E5E7EB] pt-3">
+            <Link
+              to="/profile"
+              onClick={() => onCloseMobile?.()}
+              className="flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3.5 py-2 text-sm font-semibold text-[#03121A] no-underline transition hover:bg-[#ECF8FF] hover:text-[#007CE8]"
+            >
+              <User className="h-4 w-4 shrink-0 text-[#0194F3]" aria-hidden="true" />
+              <span>Hồ sơ cá nhân</span>
+            </Link>
+
             <Link
               to="/"
               onClick={() => onCloseMobile?.()}

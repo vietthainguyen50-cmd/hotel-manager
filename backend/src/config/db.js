@@ -31,6 +31,16 @@ async function getDb() {
   const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
   await db.exec(schemaSql);
 
+  // Tu dong bo sung cot avatar_url neu file hotel.db cu chua co
+  try {
+    const userCols = await db.all('PRAGMA table_info(users);');
+    if (!userCols.some((col) => col.name === 'avatar_url')) {
+      await db.exec('ALTER TABLE users ADD COLUMN avatar_url TEXT;');
+    }
+  } catch (err) {
+    console.warn('Khong the kiem tra/bo sung cot avatar_url:', err.message);
+  }
+
   dbInstance = db;
   return dbInstance;
 }

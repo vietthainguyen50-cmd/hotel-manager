@@ -6,8 +6,10 @@ const { authenticateToken, authorizeRoles } = require('../middlewares/authMiddle
 
 const router = express.Router();
 
-const UPLOAD_DIR = path.resolve(__dirname, '../../uploads/room-types');
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+const ROOM_TYPE_UPLOAD_DIR = path.resolve(__dirname, '../../uploads/room-types');
+const AVATAR_UPLOAD_DIR = path.resolve(__dirname, '../../uploads/avatars');
+fs.mkdirSync(ROOM_TYPE_UPLOAD_DIR, { recursive: true });
+fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
 
 const ALLOWED_MIME_EXT = {
   'image/jpeg': '.jpg',
@@ -17,39 +19,35 @@ const ALLOWED_MIME_EXT = {
   'image/gif': '.gif',
 };
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-    cb(null, UPLOAD_DIR);
-  },
-  filename: (req, file, cb) => {
-    const ext = ALLOWED_MIME_EXT[file.mimetype] || '.jpg';
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    cb(null, `room-type-${uniqueSuffix}${ext}`);
-  },
-});
+function createImageUploader(uploadDir, buildFilename) {
+  const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+      fs.mkdirSync(uploadDir, { recursive: true });
+      cb(null, uploadDir);
+    },
+    filename: (req, file, cb) => {
+      const ext = ALLOWED_MIME_EXT[file.mimetype] || '.jpg';
+      cb(null, buildFilename(req, ext));
+    },
+  });
 
-const upload = multer({
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024 },
-  fileFilter: (req, file, cb) => {
-    if (Object.hasOwn(ALLOWED_MIME_EXT, file.mimetype)) {
-      cb(null, true);
-    } else {
-      cb(new Error('Chỉ chấp nhận tệp ảnh định dạng JPG, PNG, WebP hoặc GIF.'));
-    }
-  },
-});
+  return multer({
+    storage,
+    limits: { fileSize: 5 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+      if (Object.hasOwn(ALLOWED_MIME_EXT, file.mimetype)) {
+        cb(null, true);
+      } else {
+        cb(new Error('Chỉ chấp nhận tệp ảnh định dạng JPG, PNG, WebP hoặc GIF.'));
+      }
+    },
+  });
+}
 
-/**
- * POST /api/upload/room-type-image (chi admin)
- */
-router.post(
-  '/room-type-image',
-  authenticateToken,
-  authorizeRoles('admin'),
-  (req, res, next) => {
-    upload.single('image')(req, res, (err) => {
+function handleSingleImageUpload(uploader) {
+  const middleware = uploader.single('image');
+  return (req, res, next) => {
+    middleware(req, res, (err) => {
       if (!err) return next();
       if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
         return res.status(400).json({
@@ -60,13 +58,50 @@ router.post(
         message: err.message || 'Không thể tải tệp ảnh lên.',
       });
     });
-  },
+  };
+}
+
+const roomTypeUpload = createImageUploader(
+  ROOM_TYPE_UPLOAD_DIR,
+  (req, ext) => `room-type-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`
+);
+
+const avatarUpload = createImageUploader(
+  AVATAR_UPLOAD_DIR,
+  (req, ext) => `avatar-${req.user.id}-${Date.now()}${ext}`
+);
+
+/**
+ * POST /api/upload/room-type-image (chi admin)
+ */
+router.post(
+  '/room-type-image',
+  authenticateToken,
+  authorizeRoles('admin'),
+  handleSingleImageUpload(roomTypeUpload),
   (req, res) => {
     if (!req.file) {
       return res.status(400).json({ message: 'Vui lòng chọn tệp ảnh để tải lên.' });
     }
     return res.status(201).json({
       image_url: `/uploads/room-types/${req.file.filename}`,
+    });
+  }
+);
+
+/**
+ * POST /api/upload/avatar (moi nguoi dung da dang nhap)
+ */
+router.post(
+  '/avatar',
+  authenticateToken,
+  handleSingleImageUpload(avatarUpload),
+  (req, res) => {
+    if (!req.file) {
+      return res.status(400).json({ message: 'Vui lòng chọn tệp ảnh để tải lên.' });
+    }
+    return res.status(201).json({
+      image_url: `/uploads/avatars/${req.file.filename}`,
     });
   }
 );

@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   phone TEXT,
+  avatar_url TEXT,
   role TEXT NOT NULL DEFAULT 'guest' CHECK(role IN ('guest', 'staff', 'admin')),
   is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1)),
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
