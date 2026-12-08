@@ -10,6 +10,7 @@ import Register from './pages/Register';
 import MyBookings from './pages/MyBookings';
 import AdminDashboard from './pages/AdminDashboard';
 import Profile from './pages/Profile';
+import ChatWidget from './components/ChatWidget';
 
 function AppShell() {
   const location = useLocation();
@@ -75,6 +76,7 @@ function AppShell() {
           © 2026 Aurora Hotel. Hệ thống Quản lý Khách sạn &amp; Đặt phòng trực tuyến.
         </div>
       </footer>
+      {!location.pathname.startsWith('/admin') && <ChatWidget />}
     </div>
   );
 }
