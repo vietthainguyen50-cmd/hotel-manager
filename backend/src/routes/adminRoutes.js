@@ -4,6 +4,10 @@ const {
   listAllBookings,
   updateBookingStatus,
   updateBookingPayment,
+  listBookingCharges,
+  addBookingCharge,
+  deleteBookingCharge,
+  modifyBooking,
   listAllRooms,
   updateRoomStatus,
   createRoom,
@@ -30,6 +34,10 @@ router.get('/stats', authorizeRoles('admin'), getStats);
 router.get('/bookings', authorizeRoles('admin', 'staff'), listAllBookings);
 router.patch('/bookings/:id/status', authorizeRoles('admin', 'staff'), updateBookingStatus);
 router.patch('/bookings/:id/payment', authorizeRoles('admin', 'staff'), updateBookingPayment);
+router.get('/bookings/:id/charges', authorizeRoles('admin', 'staff'), listBookingCharges);
+router.post('/bookings/:id/charges', authorizeRoles('admin', 'staff'), addBookingCharge);
+router.delete('/bookings/:id/charges/:chargeId', authorizeRoles('admin', 'staff'), deleteBookingCharge);
+router.patch('/bookings/:id/modify', authorizeRoles('admin', 'staff'), modifyBooking);
 
 router.get('/rooms', authorizeRoles('admin', 'staff'), listAllRooms);
 router.patch('/rooms/:id/status', authorizeRoles('admin', 'staff'), updateRoomStatus);

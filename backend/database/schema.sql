@@ -59,3 +59,17 @@ CREATE TABLE IF NOT EXISTS payments (
   paid_at DATETIME,
   FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE ON UPDATE CASCADE
 );
+
+-- 6. Bang dich vu phat sinh & phu thu cho tung don dat phong
+CREATE TABLE IF NOT EXISTS booking_charges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  booking_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'service' CHECK(category IN ('service', 'minibar', 'laundry', 'food', 'surcharge', 'other')),
+  quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity >= 1),
+  unit_price REAL NOT NULL CHECK(unit_price >= 0),
+  amount REAL NOT NULL CHECK(amount >= 0),
+  note TEXT,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE ON UPDATE CASCADE
+);

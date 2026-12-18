@@ -74,6 +74,9 @@ function AppShell() {
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           © 2026 Aurora Hotel. Hệ thống Quản lý Khách sạn &amp; Đặt phòng trực tuyến.
+
+
+          - Liên hệ theo số điện thoại <a href="tel:+84987654321" className="text-[#0194F3]">+84 987 654 321</a> hoặc email <a href="mailto:info@aurorahotel.com" className="text-[#0194F3]">info@aurorahotel.com</a>.
         </div>
       </footer>
       {!location.pathname.startsWith('/admin') && <ChatWidget />}

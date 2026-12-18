@@ -16,6 +16,9 @@ export default function RoomFormDialog({
   const formRef = useRef(null);
   const titleId = useId();
 
+  const isOccupied = Boolean(
+    editingRoom && (editingRoom.status === 'occupied' || editingRoom.active_booking)
+  );
   const [roomNumber, setRoomNumber] = useState(editingRoom?.room_number || '');
   const [roomTypeId, setRoomTypeId] = useState(
     editingRoom?.room_type_id
@@ -25,7 +28,11 @@ export default function RoomFormDialog({
         : ''
   );
   const [floor, setFloor] = useState(String(editingRoom?.floor || 1));
-  const [status, setStatus] = useState(editingRoom?.status || 'available');
+  const [status, setStatus] = useState(() => {
+    if (isOccupied) return 'occupied';
+    if (editingRoom?.status === 'maintenance') return 'maintenance';
+    return 'available';
+  });
 
   useFormAriaSync(formRef);
 
@@ -186,17 +193,40 @@ export default function RoomFormDialog({
             <label htmlFor="room-status" className="text-sm font-semibold text-[#03121A]">
               Trạng thái phòng
             </label>
-            <select
-              id="room-status"
-              name="status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              className="form-control"
-            >
-              <option value="available">Phòng trống</option>
-              <option value="occupied">Đang có khách</option>
-              <option value="maintenance">Đang bảo trì</option>
-            </select>
+            {isOccupied ? (
+              <>
+                <select
+                  id="room-status"
+                  name="status"
+                  disabled
+                  value="occupied"
+                  aria-describedby="room-status-hint"
+                  className="form-control cursor-not-allowed bg-slate-100 text-slate-600"
+                >
+                  <option value="occupied">Đang có khách (khóa theo đơn đặt phòng)</option>
+                </select>
+                <span id="room-status-hint" className="form-hint">
+                  Phòng đang có khách lưu trú. Hãy thực hiện Check-out trước khi đổi sang Phòng trống hoặc Bảo trì.
+                </span>
+              </>
+            ) : (
+              <>
+                <select
+                  id="room-status"
+                  name="status"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  aria-describedby="room-status-hint"
+                  className="form-control"
+                >
+                  <option value="available">Phòng trống</option>
+                  <option value="maintenance">Đang bảo trì</option>
+                </select>
+                <span id="room-status-hint" className="form-hint">
+                  Trạng thái &ldquo;Đang có khách&rdquo; được đồng bộ tự động khi thực hiện Check-in / Check-out.
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex justify-end gap-3 border-t border-[#E5E7EB] pt-4">

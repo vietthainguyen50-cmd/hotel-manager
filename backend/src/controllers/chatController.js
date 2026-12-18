@@ -245,7 +245,7 @@ function buildFallbackReply(message, roomTypes, reason = 'missing_key') {
   const header =
     hints.length > 0
       ? hints.join('\n\n')
-      : 'Chào bạn! Dưới đây là thông tin phòng đang mở tại **Aurora Hotel**:';
+      : 'Chào Anh/Chị! Dưới đây là thông tin phòng đang mở tại **Aurora Hotel**:';
 
   const summary = formatRoomSummaryList(roomTypes);
   const note =

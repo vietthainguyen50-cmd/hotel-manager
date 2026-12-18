@@ -41,8 +41,28 @@ async function getDb() {
     console.warn('Khong the kiem tra/bo sung cot avatar_url:', err.message);
   }
 
+  await reconcileRoomStatuses(db);
+
   dbInstance = db;
   return dbInstance;
+}
+
+/**
+ * Doi chieu va tu dong sua lech trang thai phong theo cac don dang checked_in.
+ */
+async function reconcileRoomStatuses(db) {
+  await db.run(`
+    UPDATE rooms
+    SET status = 'occupied'
+    WHERE id IN (SELECT DISTINCT room_id FROM bookings WHERE status = 'checked_in')
+      AND status != 'occupied'
+  `);
+  await db.run(`
+    UPDATE rooms
+    SET status = 'available'
+    WHERE status = 'occupied'
+      AND id NOT IN (SELECT DISTINCT room_id FROM bookings WHERE status = 'checked_in')
+  `);
 }
 
 /**
@@ -72,4 +92,4 @@ function withTransaction(fn) {
   return resultPromise;
 }
 
-module.exports = { getDb, withTransaction, DB_PATH, SCHEMA_PATH };
+module.exports = { getDb, withTransaction, reconcileRoomStatuses, DB_PATH, SCHEMA_PATH };

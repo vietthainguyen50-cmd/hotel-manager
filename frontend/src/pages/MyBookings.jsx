@@ -284,6 +284,11 @@ export default function MyBookings() {
                         <p className="tabular-nums text-xl font-extrabold text-[#FF5E1F]">
                           {formatCurrencyVnd(b.total_price)}
                         </p>
+                        {Number(b.charges_total || 0) > 0 && (
+                          <p className="tabular-nums text-[11px] font-medium text-[#0194F3]">
+                            Gồm {formatCurrencyVnd(b.charges_total)} dịch vụ/phụ thu
+                          </p>
+                        )}
                         <p className="text-xs font-medium text-[#687176]">{nights} đêm</p>
                       </div>
                     </div>

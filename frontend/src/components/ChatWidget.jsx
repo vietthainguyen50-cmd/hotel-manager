@@ -379,12 +379,12 @@ export default function ChatWidget() {
         aria-expanded={isOpen}
         aria-controls={isOpen ? panelId : undefined}
         aria-label={isOpen ? 'Đóng trợ lý Aurora Hotel' : 'Mở trợ lý Aurora Hotel'}
-        className="fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-[#0194F3] text-white shadow-lg shadow-[#0194F3]/35 transition-all duration-200 hover:bg-[#007CE8] hover:shadow-xl motion-safe:hover:scale-105 motion-safe:active:scale-95"
+        className="fixed bottom-6 right-6 z-50 flex h-[62px] w-[62px] items-center justify-center rounded-full bg-[#0194F3] text-white shadow-lg shadow-[#0194F3]/35 transition-all duration-200 hover:bg-[#007CE8] hover:shadow-xl motion-safe:hover:scale-105 motion-safe:active:scale-95"
       >
         {isOpen ? (
-          <X className="h-6 w-6" aria-hidden="true" />
+          <X className="h-[26px] w-[26px]" aria-hidden="true" />
         ) : (
-          <MessageCircle className="h-6 w-6" aria-hidden="true" />
+          <MessageCircle className="h-[26px] w-[26px]" aria-hidden="true" />
         )}
       </button>
     </>

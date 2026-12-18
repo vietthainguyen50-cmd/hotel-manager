@@ -12,9 +12,11 @@ import { attachDialogLightDismissFallback } from '../utils/polyfills';
 
 function InvoiceSheet({ booking, fallbackCustomer }) {
   const nights = Math.max(1, calculateNights(booking.check_in, booking.check_out));
-  const unitPrice = Number(
-    booking.base_price || (nights > 0 ? booking.total_price / nights : booking.total_price)
-  );
+  const charges = Array.isArray(booking.charges) ? booking.charges : [];
+  const chargesTotal = charges.reduce((s, c) => s + Number(c.amount || 0), 0);
+  const roomTotal = Math.max(0, Number(booking.total_price || 0) - chargesTotal);
+  const unitPrice =
+    nights > 0 ? roomTotal / nights : Number(booking.base_price || roomTotal);
   const invoiceCode = `HD-${String(booking.id).padStart(5, '0')}`;
   const exportDate = formatDateVi(getTodayIso());
 
@@ -84,7 +86,7 @@ function InvoiceSheet({ booking, fallbackCustomer }) {
                 Dịch vụ / Hạng phòng
               </th>
               <th scope="col" className="px-3 py-2.5 text-center">
-                Số đêm
+                {charges.length > 0 ? 'Số đêm / SL' : 'Số đêm'}
               </th>
               <th scope="col" className="px-3 py-2.5 text-right">
                 Đơn giá
@@ -105,15 +107,35 @@ function InvoiceSheet({ booking, fallbackCustomer }) {
                 </p>
               </td>
               <td className="px-3 py-3 text-center tabular-nums font-medium">
-                {nights}
+                {charges.length > 0 ? `${nights} đêm` : nights}
               </td>
               <td className="px-3 py-3 text-right tabular-nums">
                 {formatCurrencyVnd(unitPrice)}
               </td>
               <td className="px-3 py-3 text-right tabular-nums font-bold text-[#03121A]">
-                {formatCurrencyVnd(booking.total_price)}
+                {formatCurrencyVnd(roomTotal)}
               </td>
             </tr>
+
+            {charges.map((charge) => (
+              <tr key={charge.id} className="border-b border-[#E5E7EB]">
+                <td className="px-3 py-3">
+                  <p className="font-semibold text-[#03121A]">{charge.name}</p>
+                  {charge.note && (
+                    <p className="text-xs text-[#687176]">{charge.note}</p>
+                  )}
+                </td>
+                <td className="px-3 py-3 text-center tabular-nums font-medium">
+                  {charge.quantity}
+                </td>
+                <td className="px-3 py-3 text-right tabular-nums">
+                  {formatCurrencyVnd(charge.unit_price)}
+                </td>
+                <td className="px-3 py-3 text-right tabular-nums font-bold text-[#03121A]">
+                  {formatCurrencyVnd(charge.amount)}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -138,7 +160,23 @@ function InvoiceSheet({ booking, fallbackCustomer }) {
           )}
         </div>
 
-        <div className="rounded-xl bg-[#FFF3EE] px-4 py-3 text-left sm:text-right">
+        <div className="rounded-xl bg-[#FFF3EE] px-4 py-3 text-left sm:min-w-[240px] sm:text-right">
+          {chargesTotal > 0 && (
+            <div className="mb-2 space-y-1 border-b border-[#FF5E1F]/15 pb-2 text-xs">
+              <div className="flex items-center justify-between gap-6 text-[#687176]">
+                <span>Tiền phòng</span>
+                <span className="tabular-nums font-semibold text-[#03121A]">
+                  {formatCurrencyVnd(roomTotal)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-6 text-[#687176]">
+                <span>Dịch vụ / Phụ thu</span>
+                <span className="tabular-nums font-semibold text-[#03121A]">
+                  {formatCurrencyVnd(chargesTotal)}
+                </span>
+              </div>
+            </div>
+          )}
           <p className="text-xs font-semibold text-[#687176]">Tổng cộng thanh toán</p>
           <p className="mt-0.5 tabular-nums text-xl font-extrabold text-[#FF5E1F]">
             {formatCurrencyVnd(booking.total_price)}

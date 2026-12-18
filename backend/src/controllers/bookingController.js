@@ -171,7 +171,37 @@ async function getMyBookings(req, res, next) {
       [req.user.id]
     );
 
-    return res.json({ bookings });
+    if (bookings.length === 0) {
+      return res.json({ bookings: [] });
+    }
+
+    const bookingIds = bookings.map((b) => b.id);
+    const placeholders = bookingIds.map(() => '?').join(', ');
+    const chargeRows = await db.all(
+      `SELECT * FROM booking_charges WHERE booking_id IN (${placeholders}) ORDER BY id ASC`,
+      bookingIds
+    );
+
+    const chargesByBooking = new Map();
+    for (const charge of chargeRows) {
+      const list = chargesByBooking.get(charge.booking_id) || [];
+      list.push(charge);
+      chargesByBooking.set(charge.booking_id, list);
+    }
+
+    const enrichedBookings = bookings.map((b) => {
+      const charges = chargesByBooking.get(b.id) || [];
+      const chargesTotal = charges.reduce((sum, c) => sum + Number(c.amount || 0), 0);
+      const roomTotal = Math.max(0, Number(b.total_price || 0) - chargesTotal);
+      return {
+        ...b,
+        charges,
+        charges_total: chargesTotal,
+        room_total: roomTotal,
+      };
+    });
+
+    return res.json({ bookings: enrichedBookings });
   } catch (error) {
     return next(error);
   }

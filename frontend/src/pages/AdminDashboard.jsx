@@ -2,10 +2,13 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
+  AlertTriangle,
   ArrowLeft,
+  ArrowLeftRight,
   BedDouble,
   Building2,
   CalendarCheck,
+  CalendarRange,
   CheckCircle2,
   ClipboardList,
   CreditCard,
@@ -19,6 +22,8 @@ import {
   Pencil,
   Plus,
   Printer,
+  Receipt,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -26,6 +31,7 @@ import {
   User,
   UserPlus,
   Users,
+  Wrench,
   X,
   XCircle,
 } from 'lucide-react';
@@ -56,7 +62,10 @@ import RoomFormDialog from '../components/RoomFormDialog';
 import RoomTypeFormDialog from '../components/RoomTypeFormDialog';
 import UserFormDialog from '../components/UserFormDialog';
 import InvoiceModal from '../components/InvoiceModal';
-import { formatCurrencyVnd, formatDateVi } from '../utils/dateUtils';
+import BookingChargesDialog from '../components/BookingChargesDialog';
+import BookingModifyDialog from '../components/BookingModifyDialog';
+import RoomTimelineView from '../components/RoomTimelineView';
+import { formatCurrencyVnd, formatDateVi, getTodayIso } from '../utils/dateUtils';
 import { DEFAULT_ROOM_IMAGE, getImageUrl } from '../utils/image';
 import { attachDialogLightDismissFallback } from '../utils/polyfills';
 import { useDocumentTitle } from '../utils/useDocumentTitle';
@@ -202,6 +211,21 @@ function SidebarContent({
             </span>
           </button>
 
+          <button
+            type="button"
+            aria-current={activeView === 'timeline' ? 'page' : undefined}
+            onClick={() => {
+              onSelectView('timeline');
+              onCloseMobile?.();
+            }}
+            className={navBtnClass(activeView === 'timeline')}
+          >
+            <span className="flex items-center gap-2.5">
+              <CalendarRange className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Lịch phòng</span>
+            </span>
+          </button>
+
           {isAdmin && (
             <button
               type="button"
@@ -278,6 +302,7 @@ export default function AdminDashboard() {
     isAdmin ? 'overview' : 'bookings'
   );
   const [statusFilter, setStatusFilter] = useState('all');
+  const [scheduleFilter, setScheduleFilter] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState('all');
   const [userSearch, setUserSearch] = useState('');
@@ -292,12 +317,21 @@ export default function AdminDashboard() {
   const [users, setUsers] = useState([]);
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [actionBusyId, setActionBusyId] = useState(null);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
 
   // Dialog states
   const [confirmCancelBooking, setConfirmCancelBooking] = useState(null);
+  const [confirmCheckInBooking, setConfirmCheckInBooking] = useState(null);
+  const [confirmCheckOutBooking, setConfirmCheckOutBooking] = useState(null);
+  const [confirmMaintenanceRoom, setConfirmMaintenanceRoom] = useState(null);
   const [invoiceBooking, setInvoiceBooking] = useState(null);
+  const [chargesBooking, setChargesBooking] = useState(null);
+  const [modifyBookingTarget, setModifyBookingTarget] = useState(null);
+  const [modifyBusy, setModifyBusy] = useState(false);
+  const [modifyError, setModifyError] = useState('');
 
   const [roomFormOpen, setRoomFormOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState(null);
@@ -320,6 +354,8 @@ export default function AdminDashboard() {
   const [userActionBusyId, setUserActionBusyId] = useState(null);
 
   const drawerRef = useRef(null);
+  const didMountRef = useRef(false);
+  const isOverlayOrBusyRef = useRef(false);
   const bookingsTableTitleId = useId();
   const roomsTableTitleId = useId();
   const roomTypesTableTitleId = useId();
@@ -366,15 +402,14 @@ export default function AdminDashboard() {
   }, []);
 
   const loadDashboardData = useCallback(
-    async (filterStatus = statusFilter) => {
-      setLoading(true);
+    async ({ silent = false } = {}) => {
+      if (silent) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
       try {
-        const requests = [
-          api.get('/admin/bookings', {
-            params: filterStatus !== 'all' ? { status: filterStatus } : {},
-          }),
-          api.get('/admin/rooms'),
-        ];
+        const requests = [api.get('/admin/bookings'), api.get('/admin/rooms')];
 
         if (isAdmin) {
           requests.push(
@@ -395,27 +430,102 @@ export default function AdminDashboard() {
           setRoomTypes(results[3].data.room_types || []);
           setUsers(results[4].data.users || []);
         }
+        setLastSyncedAt(new Date());
       } catch (err) {
-        setFeedback({
-          type: 'error',
-          text: err.response?.data?.message || 'Không thể tải dữ liệu quản trị.',
-        });
+        if (!silent) {
+          setFeedback({
+            type: 'error',
+            text: err.response?.data?.message || 'Không thể tải dữ liệu quản trị.',
+          });
+        }
       } finally {
-        setLoading(false);
+        if (silent) {
+          setRefreshing(false);
+        } else {
+          setLoading(false);
+        }
       }
     },
-    [isAdmin, statusFilter]
+    [isAdmin]
   );
 
   useEffect(() => {
-    loadDashboardData(statusFilter);
-  }, [loadDashboardData, statusFilter]);
+    loadDashboardData({ silent: false });
+  }, [loadDashboardData]);
+
+  useEffect(() => {
+    isOverlayOrBusyRef.current = Boolean(
+      actionBusyId ||
+        roomFormOpen ||
+        roomTypeFormOpen ||
+        userFormOpen ||
+        confirmCancelBooking ||
+        confirmCheckInBooking ||
+        confirmCheckOutBooking ||
+        confirmMaintenanceRoom ||
+        confirmDeleteRoom ||
+        confirmDeleteRoomType ||
+        confirmToggleUser ||
+        invoiceBooking ||
+        chargesBooking ||
+        modifyBookingTarget
+    );
+  }, [
+    actionBusyId,
+    roomFormOpen,
+    roomTypeFormOpen,
+    userFormOpen,
+    confirmCancelBooking,
+    confirmCheckInBooking,
+    confirmCheckOutBooking,
+    confirmMaintenanceRoom,
+    confirmDeleteRoom,
+    confirmDeleteRoomType,
+    confirmToggleUser,
+    invoiceBooking,
+    chargesBooking,
+    modifyBookingTarget,
+  ]);
+
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    loadDashboardData({ silent: true });
+  }, [activeView, loadDashboardData]);
+
+  useEffect(() => {
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible' && !isOverlayOrBusyRef.current) {
+        loadDashboardData({ silent: true });
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshIfVisible();
+      }
+    };
+
+    window.addEventListener('focus', refreshIfVisible);
+    document.addEventListener('visibilitychange', handleVisibility);
+    const intervalId = window.setInterval(refreshIfVisible, 15000);
+
+    return () => {
+      window.removeEventListener('focus', refreshIfVisible);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.clearInterval(intervalId);
+    };
+  }, [loadDashboardData]);
 
   const notify = useCallback((type, text) => {
     setFeedback({ type, text });
     if (type === 'success') toast.success(text);
     else if (type === 'error') toast.error(text);
   }, []);
+
+  const todayIso = getTodayIso();
 
   const handleUpdateBookingStatus = async (bookingId, nextStatus) => {
     setActionBusyId(bookingId);
@@ -426,7 +536,9 @@ export default function AdminDashboard() {
       });
       notify('success', res.data.message || 'Cập nhật trạng thái thành công.');
       setConfirmCancelBooking(null);
-      await loadDashboardData(statusFilter);
+      setConfirmCheckInBooking(null);
+      setConfirmCheckOutBooking(null);
+      await loadDashboardData({ silent: true });
     } catch (err) {
       notify(
         'error',
@@ -437,6 +549,72 @@ export default function AdminDashboard() {
     }
   };
 
+  const requestCheckIn = (booking) => {
+    if (!booking) return;
+    if (booking.check_in && todayIso < booking.check_in) {
+      setConfirmCheckInBooking({
+        booking,
+        reason: `Hôm nay (${formatDateVi(todayIso)}) sớm hơn ngày nhận phòng dự kiến (${formatDateVi(booking.check_in)}). Bạn vẫn muốn Check-in cho khách ${booking.guest_name} vào Phòng ${booking.room_number}?`,
+      });
+      return;
+    }
+    if (booking.check_out && todayIso >= booking.check_out) {
+      setConfirmCheckInBooking({
+        booking,
+        reason: `Đơn #${booking.id} đã đến/quá ngày trả phòng (${formatDateVi(booking.check_out)}). Bạn có chắc chắn muốn thực hiện Check-in cho Phòng ${booking.room_number}?`,
+      });
+      return;
+    }
+    handleUpdateBookingStatus(booking.id, 'checked_in');
+  };
+
+  const requestCheckOut = (booking) => {
+    if (!booking) return;
+    setConfirmCheckOutBooking(booking);
+  };
+
+  const handleChargesChanged = (updatedBooking) => {
+    if (updatedBooking) {
+      setChargesBooking(updatedBooking);
+    }
+    loadDashboardData({ silent: true });
+  };
+
+  const handleOpenModifyBooking = (booking) => {
+    setModifyError('');
+    setModifyBookingTarget(booking);
+  };
+
+  const handleModifyBookingSubmit = async (payload) => {
+    if (!modifyBookingTarget) return;
+    setModifyBusy(true);
+    setModifyError('');
+    try {
+      const res = await api.patch(
+        `/admin/bookings/${modifyBookingTarget.id}/modify`,
+        payload
+      );
+      setModifyBookingTarget(null);
+      notify(
+        'success',
+        res.data?.message || 'Đã cập nhật phòng / thời gian lưu trú thành công.'
+      );
+      await loadDashboardData({ silent: true });
+    } catch (err) {
+      setModifyError(
+        err.response?.data?.message || 'Không thể cập nhật đơn đặt phòng.'
+      );
+    } finally {
+      setModifyBusy(false);
+    }
+  };
+
+  const handleJumpToBookingsFilter = (nextScheduleFilter) => {
+    setStatusFilter('all');
+    setScheduleFilter(nextScheduleFilter);
+    setActiveView('bookings');
+  };
+
   const handleConfirmPayment = async (bookingId) => {
     setActionBusyId(bookingId);
     setFeedback({ type: '', text: '' });
@@ -445,7 +623,7 @@ export default function AdminDashboard() {
         status: 'paid',
       });
       notify('success', res.data.message || 'Đã xác nhận thanh toán.');
-      await loadDashboardData(statusFilter);
+      await loadDashboardData({ silent: true });
     } catch (err) {
       notify(
         'error',
@@ -463,8 +641,9 @@ export default function AdminDashboard() {
       const res = await api.patch(`/admin/rooms/${roomId}/status`, {
         status: nextStatus,
       });
+      setConfirmMaintenanceRoom(null);
       notify('success', res.data.message || 'Đã cập nhật trạng thái phòng.');
-      await loadDashboardData(statusFilter);
+      await loadDashboardData({ silent: true });
     } catch (err) {
       notify(
         'error',
@@ -473,6 +652,15 @@ export default function AdminDashboard() {
     } finally {
       setActionBusyId(null);
     }
+  };
+
+  const requestToggleMaintenance = (room, nextStatus) => {
+    if (!room) return;
+    if (nextStatus === 'maintenance' && (room.upcoming_bookings_count || 0) > 0) {
+      setConfirmMaintenanceRoom(room);
+      return;
+    }
+    handleStaffRoomStatusChange(room.id, nextStatus);
   };
 
   const handleOpenCreateRoom = () => {
@@ -497,7 +685,7 @@ export default function AdminDashboard() {
 
       setRoomFormOpen(false);
       notify('success', res.data.message || 'Đã lưu thông tin phòng.');
-      await loadDashboardData(statusFilter);
+      await loadDashboardData({ silent: true });
     } catch (err) {
       setRoomFormError(
         err.response?.data?.message || 'Không thể lưu thông tin phòng.'
@@ -515,7 +703,7 @@ export default function AdminDashboard() {
       const res = await api.delete(`/admin/rooms/${confirmDeleteRoom.id}`);
       setConfirmDeleteRoom(null);
       notify('success', res.data.message || 'Đã xóa phòng thành công.');
-      await loadDashboardData(statusFilter);
+      await loadDashboardData({ silent: true });
     } catch (err) {
       setConfirmDeleteRoom(null);
       notify('error', err.response?.data?.message || 'Không thể xóa phòng này.');
@@ -546,7 +734,7 @@ export default function AdminDashboard() {
 
       setRoomTypeFormOpen(false);
       notify('success', res.data.message || 'Đã lưu thông tin loại phòng.');
-      await loadDashboardData(statusFilter);
+      await loadDashboardData({ silent: true });
     } catch (err) {
       setRoomTypeFormError(
         err.response?.data?.message || 'Không thể lưu loại phòng.'
@@ -564,7 +752,7 @@ export default function AdminDashboard() {
       const res = await api.delete(`/room-types/${confirmDeleteRoomType.id}`);
       setConfirmDeleteRoomType(null);
       notify('success', res.data.message || 'Đã xóa loại phòng thành công.');
-      await loadDashboardData(statusFilter);
+      await loadDashboardData({ silent: true });
     } catch (err) {
       setConfirmDeleteRoomType(null);
       notify(
@@ -583,7 +771,7 @@ export default function AdminDashboard() {
       const res = await api.post('/admin/users', payload);
       setUserFormOpen(false);
       notify('success', res.data.message || 'Đã tạo tài khoản mới thành công.');
-      await loadDashboardData(statusFilter);
+      await loadDashboardData({ silent: true });
     } catch (err) {
       setUserFormError(
         err.response?.data?.message || 'Không thể tạo tài khoản người dùng.'
@@ -599,7 +787,7 @@ export default function AdminDashboard() {
     try {
       const res = await api.patch(`/admin/users/${userId}/role`, { role: nextRole });
       notify('success', res.data.message || 'Đã cập nhật vai trò người dùng.');
-      await loadDashboardData(statusFilter);
+      await loadDashboardData({ silent: true });
     } catch (err) {
       notify(
         'error',
@@ -619,7 +807,7 @@ export default function AdminDashboard() {
       });
       setConfirmToggleUser(null);
       notify('success', res.data.message || 'Đã cập nhật trạng thái tài khoản.');
-      await loadDashboardData(statusFilter);
+      await loadDashboardData({ silent: true });
     } catch (err) {
       setConfirmToggleUser(null);
       notify(
@@ -639,18 +827,54 @@ export default function AdminDashboard() {
       ? 'bookings'
       : activeView;
 
+  const arrivalsTodayCount = bookings.filter(
+    (b) =>
+      b.check_in === todayIso &&
+      (b.status === 'pending' || b.status === 'confirmed')
+  ).length;
+  const departuresTodayCount = bookings.filter(
+    (b) => b.check_out === todayIso && b.status === 'checked_in'
+  ).length;
+  const overdueCount = bookings.filter(
+    (b) => b.check_out < todayIso && b.status === 'checked_in'
+  ).length;
+
+  const scheduleFilterPills = [
+    { key: 'all', label: 'Tất cả lịch', count: bookings.length },
+    { key: 'arrivals_today', label: 'Đến hôm nay', count: arrivalsTodayCount },
+    {
+      key: 'departures_today',
+      label: 'Trả phòng hôm nay',
+      count: departuresTodayCount,
+    },
+    { key: 'overdue', label: 'Quá hạn trả phòng', count: overdueCount },
+  ];
+
   const normalizedQuery = searchTerm.trim().toLowerCase();
-  const visibleBookings = normalizedQuery
-    ? bookings.filter((b) =>
-        [
-          `#${b.id}`,
-          b.guest_name,
-          b.guest_email,
-          b.room_number,
-          b.room_type_name,
-        ].some((val) => String(val || '').toLowerCase().includes(normalizedQuery))
-      )
-    : bookings;
+  const visibleBookings = bookings.filter((b) => {
+    const matchStatus = statusFilter === 'all' || b.status === statusFilter;
+    const matchSchedule =
+      scheduleFilter === 'all'
+        ? true
+        : scheduleFilter === 'arrivals_today'
+          ? b.check_in === todayIso &&
+            (b.status === 'pending' || b.status === 'confirmed')
+          : scheduleFilter === 'departures_today'
+            ? b.check_out === todayIso && b.status === 'checked_in'
+            : scheduleFilter === 'overdue'
+              ? b.check_out < todayIso && b.status === 'checked_in'
+              : true;
+    const matchQuery =
+      !normalizedQuery ||
+      [
+        `#${b.id}`,
+        b.guest_name,
+        b.guest_email,
+        b.room_number,
+        b.room_type_name,
+      ].some((val) => String(val || '').toLowerCase().includes(normalizedQuery));
+    return matchStatus && matchSchedule && matchQuery;
+  });
 
   const normalizedUserQuery = userSearch.trim().toLowerCase();
   const visibleUsers = users.filter((u) => {
@@ -713,7 +937,7 @@ export default function AdminDashboard() {
       {/* Main Content Area */}
       <div className="lg:pl-64">
         <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
-          {/* Header + Mobile Sidebar Trigger */}
+          {/* Header + Refresh & Mobile Sidebar Trigger */}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -729,15 +953,40 @@ export default function AdminDashboard() {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setMobileDrawerOpen(true)}
-              aria-expanded={mobileDrawerOpen}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#E5E7EB] bg-white px-4 py-2 text-sm font-semibold text-[#03121A] shadow-xs transition hover:bg-[#ECF8FF] hover:text-[#007CE8] lg:hidden"
-            >
-              <Menu className="h-4 w-4" aria-hidden="true" />
-              <span>Menu quản trị</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {lastSyncedAt && (
+                <span className="text-xs font-medium text-[#687176] tabular-nums">
+                  Đồng bộ lúc{' '}
+                  {lastSyncedAt.toLocaleTimeString('vi-VN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })}
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={refreshing || loading}
+                onClick={() => loadDashboardData({ silent: true })}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-semibold text-[#03121A] shadow-xs transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8] disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${refreshing ? 'animate-spin text-[#0194F3]' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{refreshing ? 'Đang đồng bộ...' : 'Làm mới'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(true)}
+                aria-expanded={mobileDrawerOpen}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#E5E7EB] bg-white px-4 py-2 text-sm font-semibold text-[#03121A] shadow-xs transition hover:bg-[#ECF8FF] hover:text-[#007CE8] lg:hidden"
+              >
+                <Menu className="h-4 w-4" aria-hidden="true" />
+                <span>Menu quản trị</span>
+              </button>
+            </div>
           </div>
 
           {feedback.text && (
@@ -1044,6 +1293,11 @@ export default function AdminDashboard() {
                         <div className="mt-1.5">
                           <RoomStatusBadge status={room.status} />
                         </div>
+                        {room.active_booking && (
+                          <p className="mt-1 truncate text-[11px] font-medium text-indigo-700">
+                            Khách: {room.active_booking.guest_name}
+                          </p>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1094,6 +1348,43 @@ export default function AdminDashboard() {
                     className="form-control w-full pl-9 text-sm"
                   />
                 </div>
+              </div>
+
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                {scheduleFilterPills.map((pill) => {
+                  const active = scheduleFilter === pill.key;
+                  const isOverduePill = pill.key === 'overdue';
+                  return (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setScheduleFilter(pill.key)}
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                        active
+                          ? isOverduePill
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-[#03121A] text-white'
+                          : isOverduePill && pill.count > 0
+                            ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                            : 'border border-[#E5E7EB] bg-white text-[#687176] hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]'
+                      }`}
+                    >
+                      <span>{pill.label}</span>
+                      <span
+                        className={`tabular-nums rounded-full px-1.5 py-0.5 text-[11px] leading-none font-bold ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : isOverduePill && pill.count > 0
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-[#F7F9FA] text-[#03121A]'
+                        }`}
+                      >
+                        {pill.count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
 
               <div
@@ -1158,6 +1449,24 @@ export default function AdminDashboard() {
                                 <p className="text-xs text-[#687176]">
                                   {b.room_type_name} ({b.guests_count} khách)
                                 </p>
+                                {(b.status === 'pending' || b.status === 'confirmed') &&
+                                  b.room_status &&
+                                  b.room_status !== 'available' && (
+                                    <p
+                                      className={`mt-1 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
+                                        b.room_status === 'maintenance'
+                                          ? 'bg-slate-100 text-slate-700'
+                                          : 'bg-amber-100 text-amber-800'
+                                      }`}
+                                    >
+                                      <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                      <span>
+                                        {b.room_status === 'maintenance'
+                                          ? 'Phòng đang bảo trì'
+                                          : 'Phòng đang có khách'}
+                                      </span>
+                                    </p>
+                                  )}
                               </div>
                             </td>
                             <td data-label="Nhận / Trả phòng">
@@ -1172,9 +1481,18 @@ export default function AdminDashboard() {
                             </td>
                             <td
                               data-label="Tổng tiền"
-                              className="tabular-nums font-bold text-[#FF5E1F] whitespace-nowrap"
+                              className="tabular-nums whitespace-nowrap"
                             >
-                              {formatCurrencyVnd(b.total_price)}
+                              <div className="text-right sm:text-left">
+                                <p className="font-bold text-[#FF5E1F]">
+                                  {formatCurrencyVnd(b.total_price)}
+                                </p>
+                                {Number(b.charges_total || 0) > 0 && (
+                                  <p className="text-[11px] font-medium text-[#687176]">
+                                    +{formatCurrencyVnd(b.charges_total)} phụ thu
+                                  </p>
+                                )}
+                              </div>
                             </td>
                             <td data-label="Thanh toán">
                               <div className="flex flex-col items-end gap-1 sm:items-start">
@@ -1203,27 +1521,35 @@ export default function AdminDashboard() {
                                   </button>
                                 )}
 
-                                {(b.status === 'pending' || b.status === 'confirmed') && (
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() =>
-                                      handleUpdateBookingStatus(b.id, 'checked_in')
-                                    }
-                                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-                                  >
-                                    <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-                                    Check-in
-                                  </button>
-                                )}
+                                {(b.status === 'pending' || b.status === 'confirmed') && (() => {
+                                  const roomUnavailableForCheckIn =
+                                    b.room_status === 'maintenance' ||
+                                    b.room_status === 'occupied';
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={busy || roomUnavailableForCheckIn}
+                                      title={
+                                        b.room_status === 'maintenance'
+                                          ? 'Phòng đang bảo trì, không thể Check-in'
+                                          : b.room_status === 'occupied'
+                                            ? 'Phòng đang có khách khác chưa Check-out'
+                                            : undefined
+                                      }
+                                      onClick={() => requestCheckIn(b)}
+                                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                      <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                                      Check-in
+                                    </button>
+                                  );
+                                })()}
 
                                 {b.status === 'checked_in' && (
                                   <button
                                     type="button"
                                     disabled={busy}
-                                    onClick={() =>
-                                      handleUpdateBookingStatus(b.id, 'completed')
-                                    }
+                                    onClick={() => requestCheckOut(b)}
                                     className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
                                   >
                                     <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1246,6 +1572,44 @@ export default function AdminDashboard() {
                                       Thanh toán
                                     </button>
                                   )}
+
+                                {['pending', 'confirmed', 'checked_in'].includes(
+                                  b.status
+                                ) && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => setChargesBooking(b)}
+                                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                                    >
+                                      <Receipt
+                                        className="h-3.5 w-3.5"
+                                        aria-hidden="true"
+                                      />
+                                      <span>Phụ thu</span>
+                                      {Array.isArray(b.charges) &&
+                                        b.charges.length > 0 && (
+                                          <span className="tabular-nums rounded-full bg-amber-600 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white">
+                                            {b.charges.length}
+                                          </span>
+                                        )}
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => handleOpenModifyBooking(b)}
+                                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#03121A] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8] disabled:opacity-50"
+                                    >
+                                      <ArrowLeftRight
+                                        className="h-3.5 w-3.5"
+                                        aria-hidden="true"
+                                      />
+                                      <span>Đổi / Gia hạn</span>
+                                    </button>
+                                  </>
+                                )}
 
                                 <button
                                   type="button"
@@ -1290,9 +1654,7 @@ export default function AdminDashboard() {
                       : `Tình trạng phòng hiện tại (${rooms.length})`}
                   </h2>
                   <p className="text-sm text-[#687176]">
-                    {isAdmin
-                      ? 'Thêm phòng mới, đổi hạng phòng hoặc chuyển trạng thái bảo trì'
-                      : 'Theo dõi và cập nhật nhanh trạng thái sẵn sàng / đang có khách / bảo trì'}
+                    Trạng thái &ldquo;Đang có khách&rdquo; đồng bộ tự động theo Check-in / Check-out; có thể Check-in / Check-out nhanh hoặc chuyển Bảo trì trực tiếp
                   </p>
                 </div>
                 {isAdmin && (
@@ -1325,12 +1687,29 @@ export default function AdminDashboard() {
                       <th scope="col">Sức chứa</th>
                       <th scope="col">Giá / đêm</th>
                       <th scope="col">Trạng thái</th>
+                      <th scope="col">Khách / Đơn liên kết</th>
                       <th scope="col">Thao tác</th>
                     </tr>
                   </thead>
                   <tbody>
                     {rooms.map((room) => {
                       const roomBusy = actionBusyId === `room-${room.id}`;
+                      const activeBooking = room.active_booking;
+                      const fullActiveBooking = activeBooking
+                        ? bookings.find((b) => b.id === activeBooking.id) ||
+                          activeBooking
+                        : null;
+                      const nextBooking = room.next_booking;
+                      const activeBookingBusy = Boolean(
+                        activeBooking && actionBusyId === activeBooking.id
+                      );
+                      const nextBookingBusy = Boolean(
+                        nextBooking && actionBusyId === nextBooking.id
+                      );
+                      const isOverdue = Boolean(
+                        activeBooking?.check_out && todayIso > activeBooking.check_out
+                      );
+
                       return (
                         <tr key={room.id}>
                           <th scope="row">Phòng {room.room_number}</th>
@@ -1350,43 +1729,176 @@ export default function AdminDashboard() {
                           <td data-label="Trạng thái">
                             <RoomStatusBadge status={room.status} />
                           </td>
-                          <td data-label="Thao tác">
-                            {isAdmin ? (
-                              <div className="flex flex-wrap justify-end gap-2 sm:justify-start">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenEditRoom(room)}
-                                  aria-label={`Chỉnh sửa Phòng ${room.room_number}`}
-                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-semibold text-[#03121A] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                                  Sửa
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteRoom(room)}
-                                  aria-label={`Xóa Phòng ${room.room_number}`}
-                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                  Xóa
-                                </button>
+                          <td data-label="Khách / Đơn liên kết">
+                            {activeBooking ? (
+                              <div className="space-y-1 text-right sm:text-left">
+                                <p className="text-xs font-bold text-[#03121A]">
+                                  #{activeBooking.id} — {activeBooking.guest_name}
+                                </p>
+                                <p className="tabular-nums text-[11px] text-[#687176]">
+                                  {formatDateVi(activeBooking.check_in)} →{' '}
+                                  {formatDateVi(activeBooking.check_out)}
+                                </p>
+                                <div className="flex flex-wrap items-center justify-end gap-1.5 sm:justify-start">
+                                  <PaymentStatusBadge status={activeBooking.payment_status} />
+                                  {isOverdue && (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                                      <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                      Quá hạn trả phòng
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            ) : nextBooking ? (
+                              <div className="space-y-1 text-right sm:text-left">
+                                <p className="text-xs font-semibold text-[#03121A]">
+                                  Sắp nhận: #{nextBooking.id} — {nextBooking.guest_name}
+                                </p>
+                                <p className="tabular-nums text-[11px] text-[#687176]">
+                                  {formatDateVi(nextBooking.check_in)} →{' '}
+                                  {formatDateVi(nextBooking.check_out)}
+                                </p>
+                                <div className="flex flex-wrap items-center justify-end gap-1.5 sm:justify-start">
+                                  <BookingStatusBadge status={nextBooking.status} />
+                                  {(room.upcoming_bookings_count || 0) > 1 && (
+                                    <span className="text-[11px] font-medium text-[#687176]">
+                                      (+{room.upcoming_bookings_count - 1} đơn khác)
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             ) : (
-                              <select
-                                aria-label={`Đổi trạng thái Phòng ${room.room_number}`}
-                                disabled={roomBusy}
-                                value={room.status}
-                                onChange={(e) =>
-                                  handleStaffRoomStatusChange(room.id, e.target.value)
-                                }
-                                className="rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#03121A] disabled:opacity-50"
-                              >
-                                <option value="available">Phòng trống</option>
-                                <option value="occupied">Đang có khách</option>
-                                <option value="maintenance">Đang bảo trì</option>
-                              </select>
+                              <span className="text-xs text-[#687176]">Chưa có lịch đặt</span>
                             )}
+                          </td>
+                          <td data-label="Thao tác">
+                            <div className="flex flex-wrap justify-end gap-1.5 sm:justify-start">
+                              {activeBooking ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={activeBookingBusy}
+                                    onClick={() => requestCheckOut(activeBooking)}
+                                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                                  >
+                                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Check-out
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={activeBookingBusy}
+                                    onClick={() =>
+                                      setChargesBooking(fullActiveBooking)
+                                    }
+                                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                                  >
+                                    <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
+                                    <span>Phụ thu</span>
+                                    {Array.isArray(fullActiveBooking?.charges) &&
+                                      fullActiveBooking.charges.length > 0 && (
+                                        <span className="tabular-nums rounded-full bg-amber-600 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white">
+                                          {fullActiveBooking.charges.length}
+                                        </span>
+                                      )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={activeBookingBusy}
+                                    onClick={() =>
+                                      handleOpenModifyBooking(fullActiveBooking)
+                                    }
+                                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#03121A] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8] disabled:opacity-50"
+                                  >
+                                    <ArrowLeftRight
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Đổi / Gia hạn</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setInvoiceBooking(fullActiveBooking)
+                                    }
+                                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#03121A] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]"
+                                  >
+                                    <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                                    In hóa đơn
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  {room.status === 'available' && nextBooking && (
+                                    <button
+                                      type="button"
+                                      disabled={nextBookingBusy}
+                                      onClick={() => requestCheckIn(nextBooking)}
+                                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+                                    >
+                                      <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                                      Check-in
+                                    </button>
+                                  )}
+
+                                  {room.status === 'available' && (
+                                    <button
+                                      type="button"
+                                      disabled={roomBusy}
+                                      onClick={() =>
+                                        requestToggleMaintenance(room, 'maintenance')
+                                      }
+                                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                                    >
+                                      <Wrench className="h-3.5 w-3.5" aria-hidden="true" />
+                                      Bảo trì
+                                    </button>
+                                  )}
+
+                                  {room.status === 'maintenance' && (
+                                    <button
+                                      type="button"
+                                      disabled={roomBusy}
+                                      onClick={() =>
+                                        handleStaffRoomStatusChange(room.id, 'available')
+                                      }
+                                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
+                                    >
+                                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                      Mở phòng
+                                    </button>
+                                  )}
+                                </>
+                              )}
+
+                              {isAdmin && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditRoom(room)}
+                                    aria-label={`Chỉnh sửa Phòng ${room.room_number}`}
+                                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#03121A] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Sửa
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(activeBooking)}
+                                    title={
+                                      activeBooking
+                                        ? 'Không thể xóa phòng đang có khách lưu trú'
+                                        : undefined
+                                    }
+                                    onClick={() => setConfirmDeleteRoom(room)}
+                                    aria-label={`Xóa Phòng ${room.room_number}`}
+                                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Xóa
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -1394,6 +1906,23 @@ export default function AdminDashboard() {
                   </tbody>
                 </table>
               </div>
+            </section>
+          )}
+
+          {/* View 2.5: Room Timeline (Admin & Staff) */}
+          {currentView === 'timeline' && (
+            <section className="mt-6" aria-label="Lịch phòng theo ngày">
+              <RoomTimelineView
+                rooms={rooms}
+                bookings={bookings}
+                todayIso={todayIso}
+                onCheckIn={requestCheckIn}
+                onCheckOut={requestCheckOut}
+                onOpenCharges={(b) => setChargesBooking(b)}
+                onOpenModify={handleOpenModifyBooking}
+                onOpenInvoice={(b) => setInvoiceBooking(b)}
+                onJumpToBookingsFilter={handleJumpToBookingsFilter}
+              />
             </section>
           )}
 
@@ -1698,6 +2227,78 @@ export default function AdminDashboard() {
         </div>
       </div>
 
+      {/* Confirm early/late check-in dialog */}
+      <ConfirmDialog
+        open={Boolean(confirmCheckInBooking)}
+        title="Xác nhận Check-in khác ngày dự kiến"
+        message={confirmCheckInBooking?.reason || ''}
+        confirmLabel="Vẫn Check-in"
+        cancelLabel="Đóng"
+        danger={false}
+        busy={Boolean(
+          confirmCheckInBooking &&
+            actionBusyId === confirmCheckInBooking.booking?.id
+        )}
+        onConfirm={() =>
+          confirmCheckInBooking?.booking &&
+          handleUpdateBookingStatus(confirmCheckInBooking.booking.id, 'checked_in')
+        }
+        onClose={() => setConfirmCheckInBooking(null)}
+      />
+
+      {/* Confirm check-out dialog */}
+      <ConfirmDialog
+        open={Boolean(confirmCheckOutBooking)}
+        title="Xác nhận Check-out trả phòng"
+        message={
+          confirmCheckOutBooking
+            ? `Xác nhận trả Phòng ${confirmCheckOutBooking.room_number} cho khách ${confirmCheckOutBooking.guest_name} (đơn #${confirmCheckOutBooking.id})? ${
+                confirmCheckOutBooking.payment_status === 'unpaid'
+                  ? 'Hệ thống sẽ tự động xác nhận đã thanh toán và chuyển phòng về trạng thái Phòng trống.'
+                  : 'Phòng sẽ được chuyển về trạng thái Phòng trống.'
+              }`
+            : ''
+        }
+        confirmLabel="Xác nhận Check-out"
+        cancelLabel="Đóng"
+        danger={false}
+        busy={Boolean(
+          confirmCheckOutBooking && actionBusyId === confirmCheckOutBooking.id
+        )}
+        onConfirm={() =>
+          confirmCheckOutBooking &&
+          handleUpdateBookingStatus(confirmCheckOutBooking.id, 'completed')
+        }
+        onClose={() => setConfirmCheckOutBooking(null)}
+      />
+
+      {/* Confirm maintenance with upcoming bookings dialog */}
+      <ConfirmDialog
+        open={Boolean(confirmMaintenanceRoom)}
+        title="Xác nhận chuyển phòng sang Bảo trì"
+        message={
+          confirmMaintenanceRoom
+            ? `Phòng ${confirmMaintenanceRoom.room_number} hiện đang có ${confirmMaintenanceRoom.upcoming_bookings_count} đơn đặt sắp tới${
+                confirmMaintenanceRoom.next_booking
+                  ? ` (gần nhất: đơn #${confirmMaintenanceRoom.next_booking.id} của khách ${confirmMaintenanceRoom.next_booking.guest_name}, nhận phòng ${formatDateVi(confirmMaintenanceRoom.next_booking.check_in)})`
+                  : ''
+              }. Khi bật Bảo trì, các đơn này sẽ không thể Check-in cho đến khi mở lại phòng. Bạn vẫn muốn tiếp tục?`
+            : ''
+        }
+        confirmLabel="Chuyển sang Bảo trì"
+        cancelLabel="Hủy"
+        danger
+        busy={Boolean(
+          confirmMaintenanceRoom &&
+            actionBusyId === `room-${confirmMaintenanceRoom.id}`
+        )}
+        onConfirm={() =>
+          confirmMaintenanceRoom &&
+          handleStaffRoomStatusChange(confirmMaintenanceRoom.id, 'maintenance')
+        }
+        onClose={() => setConfirmMaintenanceRoom(null)}
+      />
+
       {/* Confirm cancel booking dialog */}
       <ConfirmDialog
         open={Boolean(confirmCancelBooking)}
@@ -1723,6 +2324,26 @@ export default function AdminDashboard() {
         open={Boolean(invoiceBooking)}
         booking={invoiceBooking}
         onClose={() => setInvoiceBooking(null)}
+      />
+
+      {/* Booking Charges Dialog */}
+      <BookingChargesDialog
+        open={Boolean(chargesBooking)}
+        booking={chargesBooking}
+        onChanged={handleChargesChanged}
+        onClose={() => setChargesBooking(null)}
+      />
+
+      {/* Booking Modify Dialog */}
+      <BookingModifyDialog
+        key={`${modifyBookingTarget?.id ?? 'none'}-${modifyBookingTarget ? 'open' : 'closed'}`}
+        open={Boolean(modifyBookingTarget)}
+        booking={modifyBookingTarget}
+        rooms={rooms}
+        busy={modifyBusy}
+        errorMsg={modifyError}
+        onSubmit={handleModifyBookingSubmit}
+        onClose={() => setModifyBookingTarget(null)}
       />
 
       {/* Create/Edit Room Dialog (Admin only) */}
