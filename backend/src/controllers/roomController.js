@@ -273,7 +273,7 @@ async function listRooms(req, res, next) {
         `NOT EXISTS (
           SELECT 1 FROM bookings b
           WHERE b.room_id = r.id
-            AND b.status NOT IN ('cancelled', 'completed')
+            AND b.status NOT IN ('cancelled', 'completed', 'no_show')
             AND ? < b.check_out
             AND ? > b.check_in
         )`
@@ -350,7 +350,7 @@ async function getRoomById(req, res, next) {
       `SELECT check_in, check_out, status
        FROM bookings
        WHERE room_id = ?
-         AND status NOT IN ('cancelled', 'completed')
+         AND status NOT IN ('cancelled', 'completed', 'no_show')
          AND check_out >= ?
        ORDER BY check_in ASC`,
       [roomId, getTodayIsoDate()]

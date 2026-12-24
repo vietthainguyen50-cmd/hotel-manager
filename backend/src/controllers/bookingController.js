@@ -84,7 +84,7 @@ async function createBooking(req, res, next) {
       const conflict = await db.get(
         `SELECT id FROM bookings
          WHERE room_id = ?
-           AND status NOT IN ('cancelled', 'completed')
+           AND status NOT IN ('cancelled', 'completed', 'no_show')
            AND ? < check_out
            AND ? > check_in
          LIMIT 1`,
@@ -123,6 +123,8 @@ async function createBooking(req, res, next) {
            rt.image_url,
            p.method AS payment_method,
            p.status AS payment_status,
+           p.paid_amount,
+           p.refunded_amount,
            p.paid_at
          FROM bookings b
          JOIN rooms r ON b.room_id = r.id
@@ -133,9 +135,18 @@ async function createBooking(req, res, next) {
       );
     });
 
+    const paidAmount = Number(createdBooking.paid_amount || 0);
+    const refundedAmount = Number(createdBooking.refunded_amount || 0);
+    const remainingAmount = Math.max(0, Number(createdBooking.total_price || 0) - paidAmount);
+
     return res.status(201).json({
       message: 'Đặt phòng thành công! Đơn của bạn đang chờ quản trị viên xác nhận.',
-      booking: createdBooking,
+      booking: {
+        ...createdBooking,
+        paid_amount: paidAmount,
+        refunded_amount: refundedAmount,
+        remaining_amount: remainingAmount,
+      },
     });
   } catch (error) {
     if (error.statusCode) {
@@ -161,6 +172,8 @@ async function getMyBookings(req, res, next) {
          rt.image_url,
          p.method AS payment_method,
          p.status AS payment_status,
+         p.paid_amount,
+         p.refunded_amount,
          p.paid_at
        FROM bookings b
        JOIN rooms r ON b.room_id = r.id
@@ -193,8 +206,14 @@ async function getMyBookings(req, res, next) {
       const charges = chargesByBooking.get(b.id) || [];
       const chargesTotal = charges.reduce((sum, c) => sum + Number(c.amount || 0), 0);
       const roomTotal = Math.max(0, Number(b.total_price || 0) - chargesTotal);
+      const paidAmount = Number(b.paid_amount || 0);
+      const refundedAmount = Number(b.refunded_amount || 0);
+      const remainingAmount = Math.max(0, Number(b.total_price || 0) - paidAmount);
       return {
         ...b,
+        paid_amount: paidAmount,
+        refunded_amount: refundedAmount,
+        remaining_amount: remainingAmount,
         charges,
         charges_total: chargesTotal,
         room_total: roomTotal,

@@ -43,7 +43,10 @@ CREATE TABLE IF NOT EXISTS bookings (
   check_out DATE NOT NULL,
   guests_count INTEGER NOT NULL CHECK(guests_count >= 1),
   total_price REAL NOT NULL CHECK(total_price >= 0),
-  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'confirmed', 'checked_in', 'completed', 'cancelled')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'confirmed', 'checked_in', 'completed', 'cancelled', 'no_show')),
+  guest_id_number TEXT,
+  guest_note TEXT,
+  booking_source TEXT NOT NULL DEFAULT 'online' CHECK(booking_source IN ('online', 'walk_in')),
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
   FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE RESTRICT ON UPDATE CASCADE
@@ -54,8 +57,10 @@ CREATE TABLE IF NOT EXISTS payments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   booking_id INTEGER NOT NULL UNIQUE,
   amount REAL NOT NULL CHECK(amount >= 0),
+  paid_amount REAL NOT NULL DEFAULT 0 CHECK(paid_amount >= 0),
+  refunded_amount REAL NOT NULL DEFAULT 0 CHECK(refunded_amount >= 0),
   method TEXT NOT NULL DEFAULT 'cash' CHECK(method IN ('cash', 'transfer', 'card')),
-  status TEXT NOT NULL DEFAULT 'unpaid' CHECK(status IN ('unpaid', 'paid')),
+  status TEXT NOT NULL DEFAULT 'unpaid' CHECK(status IN ('unpaid', 'partial', 'paid', 'refunded')),
   paid_at DATETIME,
   FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE ON UPDATE CASCADE
 );
@@ -72,4 +77,18 @@ CREATE TABLE IF NOT EXISTS booking_charges (
   note TEXT,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- 7. Bang lich su giao dich thanh toan / dat coc / hoan tien
+CREATE TABLE IF NOT EXISTS payment_transactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  booking_id INTEGER NOT NULL,
+  type TEXT NOT NULL CHECK(type IN ('deposit', 'payment', 'refund')),
+  amount REAL NOT NULL CHECK(amount > 0),
+  method TEXT NOT NULL DEFAULT 'cash' CHECK(method IN ('cash', 'transfer', 'card')),
+  note TEXT,
+  created_by INTEGER,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE ON UPDATE CASCADE,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 );

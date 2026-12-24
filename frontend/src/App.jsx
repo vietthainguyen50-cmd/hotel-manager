@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -8,9 +9,10 @@ import RoomDetail from './pages/RoomDetail';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import MyBookings from './pages/MyBookings';
-import AdminDashboard from './pages/AdminDashboard';
 import Profile from './pages/Profile';
 import ChatWidget from './components/ChatWidget';
+
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 
 function AppShell() {
   const location = useLocation();
@@ -60,7 +62,15 @@ function AppShell() {
             path="/admin"
             element={
               <ProtectedRoute allowedRoles={['admin', 'staff']}>
-                <AdminDashboard />
+                <Suspense
+                  fallback={
+                    <div className="flex min-h-[50vh] items-center justify-center px-4 text-sm font-medium text-[#687176]">
+                      Đang tải bảng điều khiển quản trị...
+                    </div>
+                  }
+                >
+                  <AdminDashboard />
+                </Suspense>
               </ProtectedRoute>
             }
           />

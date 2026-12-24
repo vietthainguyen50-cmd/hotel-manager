@@ -1,8 +1,12 @@
 const express = require('express');
 const {
   getStats,
+  exportReportCsv,
   listAllBookings,
+  createWalkInBooking,
   updateBookingStatus,
+  listBookingPayments,
+  recordBookingPayment,
   updateBookingPayment,
   listBookingCharges,
   addBookingCharge,
@@ -31,9 +35,13 @@ router.use(authenticateToken);
 
 // Tong quan & Quan ly don dat phong + Trang thai phong (admin & staff)
 router.get('/stats', authorizeRoles('admin'), getStats);
+router.get('/reports/export', authorizeRoles('admin'), exportReportCsv);
 router.get('/bookings', authorizeRoles('admin', 'staff'), listAllBookings);
+router.post('/bookings/walk-in', authorizeRoles('admin', 'staff'), createWalkInBooking);
 router.patch('/bookings/:id/status', authorizeRoles('admin', 'staff'), updateBookingStatus);
 router.patch('/bookings/:id/payment', authorizeRoles('admin', 'staff'), updateBookingPayment);
+router.get('/bookings/:id/payments', authorizeRoles('admin', 'staff'), listBookingPayments);
+router.post('/bookings/:id/payments', authorizeRoles('admin', 'staff'), recordBookingPayment);
 router.get('/bookings/:id/charges', authorizeRoles('admin', 'staff'), listBookingCharges);
 router.post('/bookings/:id/charges', authorizeRoles('admin', 'staff'), addBookingCharge);
 router.delete('/bookings/:id/charges/:chargeId', authorizeRoles('admin', 'staff'), deleteBookingCharge);

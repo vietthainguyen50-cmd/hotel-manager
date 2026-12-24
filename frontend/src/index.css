@@ -219,62 +219,64 @@ h1, h2, h3 {
 /* =========================================================
    Form validation (:user-invalid + fallback + accessible errors)
    ========================================================= */
-.form-field {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.25rem;
-}
-
-.form-hint {
-  display: block;
-  color: var(--ink-muted);
-  font-size: 0.8125rem;
-}
-
-.form-control {
-  font: inherit;
-  font-size: max(1rem, 1em);
-  min-block-size: 44px;
-  border-radius: 0.625rem;
-  border: 1px solid #d1d5db;
-  background-color: var(--surface);
-  color: var(--ink);
-  padding: 0.5rem 0.75rem;
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
-}
-
-@media (pointer: coarse) {
-  .form-control {
-    min-block-size: 48px;
+@layer components {
+  .form-field {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.25rem;
   }
-}
 
-.form-control:focus {
-  border-color: var(--brand);
-}
+  .form-hint {
+    display: block;
+    color: var(--ink-muted);
+    font-size: 0.8125rem;
+  }
 
-.form-error-msg {
-  display: none;
-  color: #b91c1c;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  margin-block-start: 0.125rem;
-}
+  .form-control {
+    font: inherit;
+    font-size: max(1rem, 1em);
+    min-block-size: 44px;
+    border-radius: 0.625rem;
+    border: 1px solid #d1d5db;
+    background-color: var(--surface);
+    color: var(--ink);
+    padding: 0.5rem 0.75rem;
+    transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+  }
 
-.form-control:is(:user-invalid, .user-invalid-fallback) {
-  border-color: #dc2626;
-  background-color: #fef2f2;
-}
+  @media (pointer: coarse) {
+    .form-control {
+      min-block-size: 48px;
+    }
+  }
 
-.form-control:is(:user-invalid, .user-invalid-fallback) + .form-error-msg {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-}
+  .form-control:focus {
+    border-color: var(--brand);
+  }
 
-.form-control:is(:user-valid, .user-valid-fallback) {
-  border-color: var(--brand);
+  .form-error-msg {
+    display: none;
+    color: #b91c1c;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    margin-block-start: 0.125rem;
+  }
+
+  .form-control:is(:user-invalid, .user-invalid-fallback) {
+    border-color: #dc2626;
+    background-color: #fef2f2;
+  }
+
+  .form-control:is(:user-invalid, .user-invalid-fallback) + .form-error-msg {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .form-control:is(:user-valid, .user-valid-fallback) {
+    border-color: var(--brand);
+  }
 }
 
 /* =========================================================
@@ -329,10 +331,6 @@ h1, h2, h3 {
 }
 
 .responsive-table tbody th {
-  position: sticky;
-  inset-inline-start: 0;
-  z-index: 1;
-  background: var(--surface);
   font-weight: 600;
   color: var(--ink);
   white-space: nowrap;

@@ -41,7 +41,20 @@ export default function VietQRModal({ open, booking, onClose }) {
     };
   }, [onClose]);
 
-  const amount = Math.round(Number(booking?.total_price || 0));
+  const totalPrice = Math.round(Number(booking?.total_price || 0));
+  const rawRemaining =
+    booking?.remaining_amount !== undefined
+      ? Math.round(Number(booking.remaining_amount))
+      : totalPrice;
+  const amount = rawRemaining > 0 ? rawRemaining : totalPrice;
+  const paidAmount =
+    booking?.paid_amount !== undefined
+      ? Math.round(Number(booking.paid_amount))
+      : Math.max(0, totalPrice - amount);
+  const isPartiallyPaid =
+    (booking?.payment_status === 'partial' || paidAmount > 0) &&
+    rawRemaining > 0 &&
+    rawRemaining < totalPrice;
   const transferContent = booking ? `DATPHONG${booking.id}` : '';
   const qrUrl = booking
     ? `https://img.vietqr.io/image/MB-0123456789-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferContent)}&accountName=HOTEL%20DEMO`
@@ -131,10 +144,21 @@ export default function VietQRModal({ open, booking, onClose }) {
                 <span className="text-[#687176]">Chủ tài khoản</span>
                 <span className="font-semibold text-[#03121A]">HOTEL DEMO</span>
               </div>
+              {isPartiallyPaid && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Bạn đã thanh toán trước{' '}
+                  <strong className="tabular-nums">{formatCurrencyVnd(paidAmount)}</strong>{' '}
+                  trên tổng{' '}
+                  <strong className="tabular-nums">{formatCurrencyVnd(totalPrice)}</strong>.
+                  Mã QR bên trên đã điền sẵn số tiền còn lại.
+                </div>
+              )}
               <div className="flex items-center justify-between gap-3 border-t border-[#E5E7EB] pt-2.5">
-                <span className="text-[#687176]">Số tiền thanh toán</span>
+                <span className="text-[#687176]">
+                  {isPartiallyPaid ? 'Số tiền còn lại cần chuyển' : 'Số tiền thanh toán'}
+                </span>
                 <span className="tabular-nums text-base font-extrabold text-[#FF5E1F]">
-                  {formatCurrencyVnd(booking.total_price)}
+                  {formatCurrencyVnd(amount)}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-3">

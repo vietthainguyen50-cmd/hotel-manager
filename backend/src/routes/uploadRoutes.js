@@ -19,6 +19,8 @@ const ALLOWED_MIME_EXT = {
   'image/gif': '.gif',
 };
 
+const ALLOWED_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
+
 function createImageUploader(uploadDir, buildFilename) {
   const storage = multer.diskStorage({
     destination: (req, file, cb) => {
@@ -33,9 +35,10 @@ function createImageUploader(uploadDir, buildFilename) {
 
   return multer({
     storage,
-    limits: { fileSize: 5 * 1024 * 1024 },
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
     fileFilter: (req, file, cb) => {
-      if (Object.hasOwn(ALLOWED_MIME_EXT, file.mimetype)) {
+      const ext = path.extname(file.originalname || '').toLowerCase();
+      if (Object.hasOwn(ALLOWED_MIME_EXT, file.mimetype) && ALLOWED_EXTENSIONS.has(ext)) {
         cb(null, true);
       } else {
         cb(new Error('Chỉ chấp nhận tệp ảnh định dạng JPG, PNG, WebP hoặc GIF.'));

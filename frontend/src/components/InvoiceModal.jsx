@@ -24,7 +24,28 @@ function InvoiceSheet({ booking, fallbackCustomer }) {
     booking.guest_name || fallbackCustomer?.full_name || 'Khách hàng';
   const customerEmail = booking.guest_email || fallbackCustomer?.email || '—';
   const customerPhone = booking.guest_phone || fallbackCustomer?.phone || '—';
-  const isPaid = booking.payment_status === 'paid';
+  const paidAmount = Number(
+    booking.paid_amount ??
+      (booking.payment_status === 'paid' ? booking.total_price : 0)
+  );
+  const refundedAmount = Number(booking.refunded_amount || 0);
+  const remainingAmount =
+    booking.remaining_amount !== undefined
+      ? Number(booking.remaining_amount)
+      : Math.max(0, Number(booking.total_price || 0) - paidAmount);
+  const showBalanceBreakdown =
+    booking.payment_status === 'partial' ||
+    booking.payment_status === 'refunded' ||
+    paidAmount > 0 ||
+    refundedAmount > 0;
+  const paymentStatusMeta =
+    booking.payment_status === 'paid'
+      ? { label: 'Đã thanh toán', cls: 'text-emerald-700' }
+      : booking.payment_status === 'partial'
+        ? { label: 'Đã đặt cọc', cls: 'text-amber-700' }
+        : booking.payment_status === 'refunded'
+          ? { label: 'Đã hoàn tiền', cls: 'text-purple-700' }
+          : { label: 'Chưa thanh toán', cls: 'text-amber-700' };
 
   return (
     <div className="rounded-xl border border-[#E5E7EB] bg-white p-6 text-[#03121A] sm:p-8">
@@ -60,6 +81,11 @@ function InvoiceSheet({ booking, fallbackCustomer }) {
           <p className="font-bold text-[#03121A]">{customerName}</p>
           <p className="text-xs text-[#687176]">Email: {customerEmail}</p>
           <p className="text-xs text-[#687176]">Số điện thoại: {customerPhone}</p>
+          {booking.guest_id_number && (
+            <p className="tabular-nums text-xs text-[#687176]">
+              CCCD / Hộ chiếu: {booking.guest_id_number}
+            </p>
+          )}
         </div>
 
         <div className="space-y-1 sm:text-right">
@@ -151,8 +177,8 @@ function InvoiceSheet({ booking, fallbackCustomer }) {
           </p>
           <p>
             Trạng thái thanh toán:{' '}
-            <strong className={isPaid ? 'text-emerald-700' : 'text-amber-700'}>
-              {isPaid ? 'Đã thanh toán' : 'Chưa thanh toán'}
+            <strong className={paymentStatusMeta.cls}>
+              {paymentStatusMeta.label}
             </strong>
           </p>
           {booking.paid_at && (
@@ -160,7 +186,7 @@ function InvoiceSheet({ booking, fallbackCustomer }) {
           )}
         </div>
 
-        <div className="rounded-xl bg-[#FFF3EE] px-4 py-3 text-left sm:min-w-[240px] sm:text-right">
+        <div className="rounded-xl bg-[#FFF3EE] px-4 py-3 text-left sm:min-w-[260px] sm:text-right">
           {chargesTotal > 0 && (
             <div className="mb-2 space-y-1 border-b border-[#FF5E1F]/15 pb-2 text-xs">
               <div className="flex items-center justify-between gap-6 text-[#687176]">
@@ -177,10 +203,38 @@ function InvoiceSheet({ booking, fallbackCustomer }) {
               </div>
             </div>
           )}
-          <p className="text-xs font-semibold text-[#687176]">Tổng cộng thanh toán</p>
+          <p className="text-xs font-semibold text-[#687176]">Tổng cộng hóa đơn</p>
           <p className="mt-0.5 tabular-nums text-xl font-extrabold text-[#FF5E1F]">
             {formatCurrencyVnd(booking.total_price)}
           </p>
+          {showBalanceBreakdown && (
+            <div className="mt-2.5 space-y-1 border-t border-[#FF5E1F]/15 pt-2 text-xs">
+              <div className="flex items-center justify-between gap-6 text-[#687176]">
+                <span>Đã thanh toán</span>
+                <span className="tabular-nums font-semibold text-emerald-700">
+                  {formatCurrencyVnd(paidAmount)}
+                </span>
+              </div>
+              {refundedAmount > 0 && (
+                <div className="flex items-center justify-between gap-6 text-[#687176]">
+                  <span>Đã hoàn tiền</span>
+                  <span className="tabular-nums font-semibold text-purple-700">
+                    {formatCurrencyVnd(refundedAmount)}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-6 text-[#03121A]">
+                <span className="font-semibold">Còn lại phải thu</span>
+                <span
+                  className={`tabular-nums font-extrabold ${
+                    remainingAmount > 0 ? 'text-[#FF5E1F]' : 'text-emerald-700'
+                  }`}
+                >
+                  {formatCurrencyVnd(remainingAmount)}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

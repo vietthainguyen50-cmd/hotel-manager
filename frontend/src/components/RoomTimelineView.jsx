@@ -11,6 +11,7 @@ import {
   Printer,
   Receipt,
   Sparkles,
+  UserPlus,
   Wrench,
   X,
 } from 'lucide-react';
@@ -118,6 +119,7 @@ export default function RoomTimelineView({
   onOpenCharges,
   onOpenModify,
   onOpenInvoice,
+  onOpenWalkIn,
   onJumpToBookingsFilter,
 }) {
   const [startDate, setStartDate] = useState(() => addDaysIso(todayIso, -1));
@@ -164,7 +166,7 @@ export default function RoomTimelineView({
     const grouped = new Map();
 
     for (const b of bookings) {
-      if (b.status === 'cancelled') continue;
+      if (b.status === 'cancelled' || b.status === 'no_show') continue;
       if (!b.check_in || !b.check_out) continue;
       if (!(b.check_in < endDate && b.check_out > startDate)) continue;
 
@@ -398,21 +400,34 @@ export default function RoomTimelineView({
             </div>
           </div>
 
-          {/* Color Legend */}
-          <ul
-            aria-label="Chú thích màu trạng thái"
-            className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 list-none p-0 text-xs text-[#687176]"
-          >
-            {LEGEND_ITEMS.map((item) => (
-              <li key={item.key} className="inline-flex items-center gap-1.5">
-                <span
-                  className={`h-2.5 w-2.5 rounded-full border ${item.dotClass}`}
-                  aria-hidden="true"
-                />
-                <span className="font-medium text-[#03121A]">{item.label}</span>
-              </li>
-            ))}
-          </ul>
+          {/* Color Legend + Walk-in Action */}
+          <div className="flex flex-wrap items-center gap-3">
+            <ul
+              aria-label="Chú thích màu trạng thái"
+              className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 list-none p-0 text-xs text-[#687176]"
+            >
+              {LEGEND_ITEMS.map((item) => (
+                <li key={item.key} className="inline-flex items-center gap-1.5">
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full border ${item.dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span className="font-medium text-[#03121A]">{item.label}</span>
+                </li>
+              ))}
+            </ul>
+
+            {onOpenWalkIn && (
+              <button
+                type="button"
+                onClick={onOpenWalkIn}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#FF5E1F] px-3.5 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-[#E04F16]"
+              >
+                <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Tạo đơn tại quầy</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

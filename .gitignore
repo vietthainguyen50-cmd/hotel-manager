@@ -1,3 +1,13 @@
-
 .env
 backend/.env
+node_modules/
+frontend/dist/
+
+# SQLite local database & journals
+backend/database/hotel.db
+backend/database/*.db-journal
+backend/database/*.db-wal
+
+# User uploaded avatars (keep folder via .gitkeep)
+backend/uploads/avatars/*
+!backend/uploads/avatars/.gitkeep

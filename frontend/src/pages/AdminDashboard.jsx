@@ -11,9 +11,9 @@ import {
   CalendarRange,
   CheckCircle2,
   ClipboardList,
-  CreditCard,
   DollarSign,
   DoorOpen,
+  Download,
   KeyRound,
   Layers,
   LayoutDashboard,
@@ -30,7 +30,9 @@ import {
   Unlock,
   User,
   UserPlus,
+  UserX,
   Users,
+  Wallet,
   Wrench,
   X,
   XCircle,
@@ -64,8 +66,15 @@ import UserFormDialog from '../components/UserFormDialog';
 import InvoiceModal from '../components/InvoiceModal';
 import BookingChargesDialog from '../components/BookingChargesDialog';
 import BookingModifyDialog from '../components/BookingModifyDialog';
+import BookingPaymentDialog from '../components/BookingPaymentDialog';
+import WalkInBookingDialog from '../components/WalkInBookingDialog';
 import RoomTimelineView from '../components/RoomTimelineView';
-import { formatCurrencyVnd, formatDateVi, getTodayIso } from '../utils/dateUtils';
+import {
+  addDaysIso,
+  formatCurrencyVnd,
+  formatDateVi,
+  getTodayIso,
+} from '../utils/dateUtils';
 import { DEFAULT_ROOM_IMAGE, getImageUrl } from '../utils/image';
 import { attachDialogLightDismissFallback } from '../utils/polyfills';
 import { useDocumentTitle } from '../utils/useDocumentTitle';
@@ -77,6 +86,7 @@ const BOOKING_FILTERS = [
   { key: 'checked_in', label: 'Đang ở' },
   { key: 'completed', label: 'Hoàn thành' },
   { key: 'cancelled', label: 'Đã hủy' },
+  { key: 'no_show', label: 'Không đến' },
 ];
 
 const STATUS_CHART_COLORS = {
@@ -85,6 +95,7 @@ const STATUS_CHART_COLORS = {
   checked_in: '#4F46E5',
   completed: '#059669',
   cancelled: '#E11D48',
+  no_show: '#64748B',
 };
 
 function formatCompactVnd(value) {
@@ -309,6 +320,11 @@ export default function AdminDashboard() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const [stats, setStats] = useState(null);
+  const [kpis, setKpis] = useState(null);
+  const [reportFrom, setReportFrom] = useState(() => addDaysIso(getTodayIso(), -29));
+  const [reportTo, setReportTo] = useState(() => getTodayIso());
+  const [kpiLoading, setKpiLoading] = useState(false);
+  const [exportingType, setExportingType] = useState('');
   const [monthlyRevenue, setMonthlyRevenue] = useState([]);
   const [bookingsByStatus, setBookingsByStatus] = useState([]);
   const [bookings, setBookings] = useState([]);
@@ -323,6 +339,11 @@ export default function AdminDashboard() {
   const [feedback, setFeedback] = useState({ type: '', text: '' });
 
   // Dialog states
+  const [walkInOpen, setWalkInOpen] = useState(false);
+  const [walkInBusy, setWalkInBusy] = useState(false);
+  const [walkInError, setWalkInError] = useState('');
+  const [paymentBooking, setPaymentBooking] = useState(null);
+  const [confirmNoShowBooking, setConfirmNoShowBooking] = useState(null);
   const [confirmCancelBooking, setConfirmCancelBooking] = useState(null);
   const [confirmCheckInBooking, setConfirmCheckInBooking] = useState(null);
   const [confirmCheckOutBooking, setConfirmCheckOutBooking] = useState(null);
@@ -355,6 +376,8 @@ export default function AdminDashboard() {
 
   const drawerRef = useRef(null);
   const didMountRef = useRef(false);
+  const kpiRequestSeqRef = useRef(0);
+  const reportRangeRef = useRef({ from: reportFrom, to: reportTo });
   const isOverlayOrBusyRef = useRef(false);
   const bookingsTableTitleId = useId();
   const roomsTableTitleId = useId();
@@ -412,8 +435,9 @@ export default function AdminDashboard() {
         const requests = [api.get('/admin/bookings'), api.get('/admin/rooms')];
 
         if (isAdmin) {
+          const { from, to } = reportRangeRef.current;
           requests.push(
-            api.get('/admin/stats'),
+            api.get('/admin/stats', { params: { from, to } }),
             api.get('/room-types'),
             api.get('/admin/users')
           );
@@ -427,6 +451,7 @@ export default function AdminDashboard() {
           setStats(results[2].data.summary || null);
           setMonthlyRevenue(results[2].data.monthlyRevenue || []);
           setBookingsByStatus(results[2].data.bookingsByStatus || []);
+          setKpis(results[2].data.kpis || null);
           setRoomTypes(results[3].data.room_types || []);
           setUsers(results[4].data.users || []);
         }
@@ -456,6 +481,9 @@ export default function AdminDashboard() {
   useEffect(() => {
     isOverlayOrBusyRef.current = Boolean(
       actionBusyId ||
+        walkInOpen ||
+        paymentBooking ||
+        confirmNoShowBooking ||
         roomFormOpen ||
         roomTypeFormOpen ||
         userFormOpen ||
@@ -472,6 +500,9 @@ export default function AdminDashboard() {
     );
   }, [
     actionBusyId,
+    walkInOpen,
+    paymentBooking,
+    confirmNoShowBooking,
     roomFormOpen,
     roomTypeFormOpen,
     userFormOpen,
@@ -536,6 +567,7 @@ export default function AdminDashboard() {
       });
       notify('success', res.data.message || 'Cập nhật trạng thái thành công.');
       setConfirmCancelBooking(null);
+      setConfirmNoShowBooking(null);
       setConfirmCheckInBooking(null);
       setConfirmCheckOutBooking(null);
       await loadDashboardData({ silent: true });
@@ -615,22 +647,99 @@ export default function AdminDashboard() {
     setActiveView('bookings');
   };
 
-  const handleConfirmPayment = async (bookingId) => {
-    setActionBusyId(bookingId);
-    setFeedback({ type: '', text: '' });
+  const handleOpenWalkIn = () => {
+    setWalkInError('');
+    setWalkInOpen(true);
+  };
+
+  const handleWalkInSubmit = async (payload) => {
+    setWalkInBusy(true);
+    setWalkInError('');
     try {
-      const res = await api.patch(`/admin/bookings/${bookingId}/payment`, {
-        status: 'paid',
-      });
-      notify('success', res.data.message || 'Đã xác nhận thanh toán.');
+      const res = await api.post('/admin/bookings/walk-in', payload);
+      setWalkInOpen(false);
+      notify('success', res.data?.message || 'Đã tạo đơn tại quầy thành công.');
       await loadDashboardData({ silent: true });
+    } catch (err) {
+      setWalkInError(
+        err.response?.data?.message || 'Không thể tạo đơn đặt phòng tại quầy.'
+      );
+    } finally {
+      setWalkInBusy(false);
+    }
+  };
+
+  const handlePaymentChanged = (updatedBooking) => {
+    if (updatedBooking) {
+      setPaymentBooking(updatedBooking);
+    }
+    loadDashboardData({ silent: true });
+  };
+
+  const handleReportRangeChange = async (nextFrom, nextTo) => {
+    setReportFrom(nextFrom);
+    setReportTo(nextTo);
+    reportRangeRef.current = { from: nextFrom, to: nextTo };
+    if (!isAdmin || !nextFrom || !nextTo || nextFrom > nextTo) return;
+    const reqId = kpiRequestSeqRef.current + 1;
+    kpiRequestSeqRef.current = reqId;
+    setKpiLoading(true);
+    try {
+      const res = await api.get('/admin/stats', {
+        params: { from: nextFrom, to: nextTo },
+      });
+      if (reqId !== kpiRequestSeqRef.current) return;
+      setStats(res.data.summary || null);
+      setMonthlyRevenue(res.data.monthlyRevenue || []);
+      setBookingsByStatus(res.data.bookingsByStatus || []);
+      setKpis(res.data.kpis || null);
+    } catch (err) {
+      if (reqId !== kpiRequestSeqRef.current) return;
+      toast.error(
+        err.response?.data?.message ||
+          'Không thể tải chỉ số kinh doanh cho khoảng ngày đã chọn.'
+      );
+    } finally {
+      if (reqId === kpiRequestSeqRef.current) {
+        setKpiLoading(false);
+      }
+    }
+  };
+
+  const handleExportCsv = async (type) => {
+    if (!reportFrom || !reportTo || reportFrom > reportTo) {
+      notify('error', 'Ngày bắt đầu phải nhỏ hơn hoặc bằng ngày kết thúc.');
+      return;
+    }
+    setExportingType(type);
+    try {
+      const res = await api.get('/admin/reports/export', {
+        params: { type, from: reportFrom, to: reportTo },
+        responseType: 'blob',
+      });
+      const disposition = res.headers?.['content-disposition'] || '';
+      const filenameMatch = disposition.match(
+        /filename\*?=(?:UTF-8''|")?([^";\n]+)/i
+      );
+      const filename = filenameMatch?.[1]
+        ? decodeURIComponent(filenameMatch[1].replace(/"/g, '').trim())
+        : `aurora-${type}-${reportFrom}-${reportTo}.csv`;
+      const blobUrl = window.URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
+      toast.success('Đã tải xuống báo cáo CSV.');
     } catch (err) {
       notify(
         'error',
-        err.response?.data?.message || 'Không thể cập nhật thanh toán.'
+        err.response?.data?.message || 'Không thể xuất báo cáo CSV.'
       );
     } finally {
-      setActionBusyId(null);
+      setExportingType('');
     }
   };
 
@@ -870,6 +979,8 @@ export default function AdminDashboard() {
         `#${b.id}`,
         b.guest_name,
         b.guest_email,
+        b.guest_phone,
+        b.guest_id_number,
         b.room_number,
         b.room_type_name,
       ].some((val) => String(val || '').toLowerCase().includes(normalizedQuery));
@@ -964,6 +1075,15 @@ export default function AdminDashboard() {
                   })}
                 </span>
               )}
+              <button
+                type="button"
+                onClick={handleOpenWalkIn}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#FF5E1F] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#E04F16]"
+              >
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                <span>Tạo đơn tại quầy</span>
+              </button>
+
               <button
                 type="button"
                 disabled={refreshing || loading}
@@ -1070,7 +1190,7 @@ export default function AdminDashboard() {
                       <DollarSign className="h-5 w-5" aria-hidden="true" />
                     </span>
                   </div>
-                  <p className="mt-3 tabular-nums text-xl font-extrabold text-[#FF5E1F] sm:text-[1.35rem]">
+                  <p className="mt-3 whitespace-nowrap tabular-nums text-xl font-extrabold text-[#FF5E1F] xl:text-lg 2xl:text-xl">
                     {formatCurrencyVnd(stats?.paid_revenue ?? 0)}
                   </p>
                   <p className="mt-1 text-xs text-[#687176]">
@@ -1078,6 +1198,151 @@ export default function AdminDashboard() {
                   </p>
                 </div>
               </div>
+
+              {/* Unified Hospitality KPI Ledger + Export Bar */}
+              <section
+                aria-label="Hiệu suất kinh doanh và báo cáo"
+                className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-sm"
+              >
+                <div className="flex flex-col gap-3 border-b border-[#E5E7EB] px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
+                  <div>
+                    <h2 className="text-base font-bold text-[#03121A]">
+                      Hiệu suất kinh doanh &amp; Báo cáo
+                    </h2>
+                    <p className="mt-0.5 tabular-nums text-xs text-[#687176]">
+                      Kỳ {formatDateVi(kpis?.from || reportFrom)} –{' '}
+                      {formatDateVi(kpis?.to || reportTo)}
+                      {kpis?.period_days ? ` (${kpis.period_days} ngày)` : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F7F9FA] px-2 py-1">
+                      <label htmlFor="report-from-date" className="text-xs font-medium text-[#687176]">
+                        Từ
+                      </label>
+                      <input
+                        id="report-from-date"
+                        type="date"
+                        value={reportFrom}
+                        max={reportTo}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            handleReportRangeChange(e.target.value, reportTo);
+                          }
+                        }}
+                        className="rounded-md border border-[#E5E7EB] bg-white px-2 py-1 text-xs font-semibold text-[#03121A] tabular-nums"
+                      />
+                      <label htmlFor="report-to-date" className="text-xs font-medium text-[#687176]">
+                        đến
+                      </label>
+                      <input
+                        id="report-to-date"
+                        type="date"
+                        value={reportTo}
+                        min={reportFrom}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            handleReportRangeChange(reportFrom, e.target.value);
+                          }
+                        }}
+                        className="rounded-md border border-[#E5E7EB] bg-white px-2 py-1 text-xs font-semibold text-[#03121A] tabular-nums"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[
+                        { type: 'bookings', label: 'Xuất đơn (.csv)' },
+                        { type: 'revenue', label: 'Xuất doanh thu (.csv)' },
+                        { type: 'guests', label: 'DS lưu trú CCCD (.csv)' },
+                      ].map((btn) => (
+                        <button
+                          key={btn.type}
+                          type="button"
+                          disabled={Boolean(exportingType)}
+                          onClick={() => handleExportCsv(btn.type)}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#03121A] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8] disabled:opacity-50"
+                        >
+                          <Download className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
+                          <span>
+                            {exportingType === btn.type ? 'Đang xuất...' : btn.label}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  className={`grid grid-cols-1 divide-y divide-[#E5E7EB] sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4 transition-opacity ${
+                    kpiLoading ? 'opacity-60' : ''
+                  }`}
+                >
+                  <div className="px-5 py-4">
+                    <p className="text-xs font-medium text-[#687176]">
+                      Tỷ lệ lấp đầy
+                    </p>
+                    <p className="mt-1.5 tabular-nums text-2xl font-extrabold text-[#0194F3]">
+                      {kpis
+                        ? `${Number(kpis.occupancy_rate || 0)
+                            .toFixed(1)
+                            .replace(/\.0$/, '')}%`
+                        : '—'}
+                    </p>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#ECF8FF]">
+                      <div
+                        className="h-full rounded-full bg-[#0194F3] transition-all"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(0, Number(kpis?.occupancy_rate || 0))
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="mt-1.5 tabular-nums text-xs text-[#687176]">
+                      {kpis?.room_nights_sold ?? 0}/{kpis?.room_nights_available ?? 0}{' '}
+                      đêm phòng
+                    </p>
+                  </div>
+
+                  <div className="px-5 py-4">
+                    <p className="text-xs font-medium text-[#687176]">
+                      Giá phòng TB (ADR)
+                    </p>
+                    <p className="mt-1.5 whitespace-nowrap tabular-nums text-xl font-extrabold text-[#03121A] sm:text-2xl lg:text-base xl:text-lg 2xl:text-xl">
+                      {kpis ? formatCurrencyVnd(kpis.adr) : '—'}
+                    </p>
+                    <p className="mt-2 text-xs text-[#687176]">
+                      Doanh thu phòng bình quân mỗi đêm bán
+                    </p>
+                  </div>
+
+                  <div className="px-5 py-4 sm:border-t sm:border-[#E5E7EB] lg:border-t-0">
+                    <p className="text-xs font-medium text-[#687176]">
+                      Doanh thu/phòng (RevPAR)
+                    </p>
+                    <p className="mt-1.5 whitespace-nowrap tabular-nums text-xl font-extrabold text-[#03121A] sm:text-2xl lg:text-base xl:text-lg 2xl:text-xl">
+                      {kpis ? formatCurrencyVnd(kpis.revpar) : '—'}
+                    </p>
+                    <p className="mt-2 text-xs text-[#687176]">
+                      Hiệu suất sinh lời trên tổng quỹ phòng
+                    </p>
+                  </div>
+
+                  <div className="px-5 py-4 sm:border-t sm:border-[#E5E7EB] lg:border-t-0">
+                    <p className="text-xs font-medium text-[#687176]">
+                      Thực thu kỳ này
+                    </p>
+                    <p className="mt-1.5 whitespace-nowrap tabular-nums text-xl font-extrabold text-[#FF5E1F] sm:text-2xl lg:text-base xl:text-lg 2xl:text-xl">
+                      {kpis ? formatCurrencyVnd(kpis.period_revenue) : '—'}
+                    </p>
+                    <p className="mt-2 tabular-nums text-xs text-[#687176]">
+                      Tiền phòng: {formatCurrencyVnd(kpis?.period_room_revenue ?? 0)}
+                    </p>
+                  </div>
+                </div>
+              </section>
 
               {/* 2 Responsive Recharts Panels */}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -1331,22 +1596,32 @@ export default function AdminDashboard() {
                   })}
                 </div>
 
-                <div className="relative w-full lg:w-72">
-                  <label htmlFor="admin-booking-search" className="visually-hidden">
-                    Tìm đơn đặt phòng theo mã, tên khách hoặc số phòng
-                  </label>
-                  <Search
-                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#687176]"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="admin-booking-search"
-                    type="search"
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Tìm mã đơn, tên khách, phòng..."
-                    className="form-control w-full pl-9 text-sm"
-                  />
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <div className="relative w-full sm:w-64 lg:w-72">
+                    <label htmlFor="admin-booking-search" className="visually-hidden">
+                      Tìm đơn đặt phòng theo mã, tên khách, CCCD hoặc số phòng
+                    </label>
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#687176]"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="admin-booking-search"
+                      type="search"
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      placeholder="Tìm mã đơn, tên khách, CCCD, phòng..."
+                      className="form-control w-full pl-9 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleOpenWalkIn}
+                    className="inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#FF5E1F] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#E04F16]"
+                  >
+                    <UserPlus className="h-4 w-4" aria-hidden="true" />
+                    <span>Tạo đơn tại quầy</span>
+                  </button>
                 </div>
               </div>
 
@@ -1432,13 +1707,25 @@ export default function AdminDashboard() {
                             </th>
                             <td data-label="Khách hàng">
                               <div className="text-right sm:text-left">
-                                <p className="font-semibold text-[#03121A]">
-                                  {b.guest_name}
-                                </p>
+                                <div className="flex flex-wrap items-center justify-end gap-1.5 sm:justify-start">
+                                  <p className="font-semibold text-[#03121A]">
+                                    {b.guest_name}
+                                  </p>
+                                  {b.booking_source === 'walk_in' && (
+                                    <span className="rounded-full border border-[#0194F3]/25 bg-[#ECF8FF] px-2 py-0.5 text-[10px] font-semibold text-[#007CE8]">
+                                      Tại quầy
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="text-xs text-[#687176]">
                                   {b.guest_email}
                                   {b.guest_phone ? ` (${b.guest_phone})` : ''}
                                 </p>
+                                {b.guest_id_number && (
+                                  <p className="mt-0.5 tabular-nums text-[11px] text-[#687176]">
+                                    CCCD/HC: {b.guest_id_number}
+                                  </p>
+                                )}
                               </div>
                             </td>
                             <td data-label="Phòng">
@@ -1497,6 +1784,24 @@ export default function AdminDashboard() {
                             <td data-label="Thanh toán">
                               <div className="flex flex-col items-end gap-1 sm:items-start">
                                 <PaymentStatusBadge status={b.payment_status} />
+                                {(b.payment_status === 'partial' ||
+                                  b.payment_status === 'refunded') && (() => {
+                                  const paidAmount = Number(b.paid_amount || 0);
+                                  const remainingAmount = Math.max(
+                                    0,
+                                    Number(b.total_price || 0) - paidAmount
+                                  );
+                                  return (
+                                    <div className="tabular-nums text-[11px] leading-tight text-right sm:text-left">
+                                      <p className="font-medium text-[#03121A]">
+                                        Đã thu: {formatCurrencyVnd(paidAmount)}
+                                      </p>
+                                      <p className="text-[#687176]">
+                                        Còn lại: {formatCurrencyVnd(remainingAmount)}
+                                      </p>
+                                    </div>
+                                  );
+                                })()}
                                 <span className="text-xs text-[#687176]">
                                   {getPaymentMethodLabel(b.payment_method)}
                                 </span>
@@ -1557,21 +1862,32 @@ export default function AdminDashboard() {
                                   </button>
                                 )}
 
-                                {b.payment_status === 'unpaid' &&
-                                  b.status !== 'cancelled' && (
+                                {((b.status !== 'cancelled' && b.status !== 'no_show') ||
+                                  Number(b.paid_amount || 0) > 0) && (() => {
+                                  const needsPayment =
+                                    b.status !== 'cancelled' &&
+                                    b.status !== 'no_show' &&
+                                    (b.payment_status === 'unpaid' ||
+                                      b.payment_status === 'partial');
+                                  return (
                                     <button
                                       type="button"
                                       disabled={busy}
-                                      onClick={() => handleConfirmPayment(b.id)}
-                                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#FF5E1F] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#E04F16] disabled:opacity-50"
+                                      onClick={() => setPaymentBooking(b)}
+                                      className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                                        needsPayment
+                                          ? 'bg-[#FF5E1F] text-white hover:bg-[#E04F16]'
+                                          : 'border border-[#E5E7EB] bg-white text-[#03121A] hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]'
+                                      }`}
                                     >
-                                      <CreditCard
+                                      <Wallet
                                         className="h-3.5 w-3.5"
                                         aria-hidden="true"
                                       />
-                                      Thanh toán
+                                      <span>Thu tiền / Cọc</span>
                                     </button>
-                                  )}
+                                  );
+                                })()}
 
                                 {['pending', 'confirmed', 'checked_in'].includes(
                                   b.status
@@ -1619,6 +1935,20 @@ export default function AdminDashboard() {
                                   <Printer className="h-3.5 w-3.5" aria-hidden="true" />
                                   In hóa đơn
                                 </button>
+
+                                {(b.status === 'pending' || b.status === 'confirmed') &&
+                                  b.check_in &&
+                                  b.check_in <= todayIso && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => setConfirmNoShowBooking(b)}
+                                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-200 disabled:opacity-50"
+                                    >
+                                      <UserX className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span>Không đến</span>
+                                    </button>
+                                  )}
 
                                 {(b.status === 'pending' || b.status === 'confirmed') && (
                                   <button
@@ -1921,6 +2251,7 @@ export default function AdminDashboard() {
                 onOpenCharges={(b) => setChargesBooking(b)}
                 onOpenModify={handleOpenModifyBooking}
                 onOpenInvoice={(b) => setInvoiceBooking(b)}
+                onOpenWalkIn={handleOpenWalkIn}
                 onJumpToBookingsFilter={handleJumpToBookingsFilter}
               />
             </section>
@@ -2319,6 +2650,45 @@ export default function AdminDashboard() {
         onClose={() => setConfirmCancelBooking(null)}
       />
 
+      {/* Confirm no-show booking dialog */}
+      <ConfirmDialog
+        open={Boolean(confirmNoShowBooking)}
+        title="Xác nhận khách không đến"
+        message={
+          confirmNoShowBooking
+            ? `Đánh dấu đơn #${confirmNoShowBooking.id} của khách ${confirmNoShowBooking.guest_name} (Phòng ${confirmNoShowBooking.room_number}) là Không đến? Phòng sẽ được mở lại cho khách khác.`
+            : ''
+        }
+        confirmLabel="Xác nhận không đến"
+        cancelLabel="Đóng"
+        danger
+        busy={Boolean(confirmNoShowBooking && actionBusyId === confirmNoShowBooking.id)}
+        onConfirm={() =>
+          confirmNoShowBooking &&
+          handleUpdateBookingStatus(confirmNoShowBooking.id, 'no_show')
+        }
+        onClose={() => setConfirmNoShowBooking(null)}
+      />
+
+      {/* Walk-in Booking Dialog */}
+      <WalkInBookingDialog
+        key={walkInOpen ? 'walk-in-open' : 'walk-in-closed'}
+        open={walkInOpen}
+        rooms={rooms}
+        busy={walkInBusy}
+        errorMsg={walkInError}
+        onSubmit={handleWalkInSubmit}
+        onClose={() => setWalkInOpen(false)}
+      />
+
+      {/* Booking Payment / Deposit Dialog */}
+      <BookingPaymentDialog
+        open={Boolean(paymentBooking)}
+        booking={paymentBooking}
+        onChanged={handlePaymentChanged}
+        onClose={() => setPaymentBooking(null)}
+      />
+
       {/* Invoice Modal */}
       <InvoiceModal
         open={Boolean(invoiceBooking)}
@@ -2336,7 +2706,7 @@ export default function AdminDashboard() {
 
       {/* Booking Modify Dialog */}
       <BookingModifyDialog
-        key={`${modifyBookingTarget?.id ?? 'none'}-${modifyBookingTarget ? 'open' : 'closed'}`}
+        key={`modify-${modifyBookingTarget?.id ?? 'none'}-${modifyBookingTarget ? 'open' : 'closed'}`}
         open={Boolean(modifyBookingTarget)}
         booking={modifyBookingTarget}
         rooms={rooms}
@@ -2349,7 +2719,7 @@ export default function AdminDashboard() {
       {/* Create/Edit Room Dialog (Admin only) */}
       {isAdmin && (
         <RoomFormDialog
-          key={`${editingRoom?.id ?? 'new'}-${roomFormOpen ? 'open' : 'closed'}`}
+          key={`room-${editingRoom?.id ?? 'new'}-${roomFormOpen ? 'open' : 'closed'}`}
           open={roomFormOpen}
           roomTypes={roomTypes}
           editingRoom={editingRoom}
@@ -2380,7 +2750,7 @@ export default function AdminDashboard() {
       {/* Create/Edit Room Type Dialog (Admin only) */}
       {isAdmin && (
         <RoomTypeFormDialog
-          key={`${editingRoomType?.id ?? 'new'}-${roomTypeFormOpen ? 'open' : 'closed'}`}
+          key={`room-type-${editingRoomType?.id ?? 'new'}-${roomTypeFormOpen ? 'open' : 'closed'}`}
           open={roomTypeFormOpen}
           editingRoomType={editingRoomType}
           busy={roomTypeFormBusy}

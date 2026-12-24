@@ -224,7 +224,15 @@ export default function MyBookings() {
           {filteredBookings.map((b) => {
             const nights = calculateNights(b.check_in, b.check_out);
             const canCancel = b.status === 'pending' || b.status === 'confirmed';
-            const canPayQr = b.payment_status === 'unpaid' && b.status !== 'cancelled';
+            const canPayQr =
+              ['unpaid', 'partial'].includes(b.payment_status) &&
+              !['cancelled', 'no_show'].includes(b.status);
+            const paidAmount = Number(b.paid_amount || 0);
+            const refundedAmount = Number(b.refunded_amount || 0);
+            const remainingAmount =
+              b.remaining_amount !== undefined
+                ? Number(b.remaining_amount)
+                : Math.max(0, Number(b.total_price || 0) - paidAmount);
 
             return (
               <article
@@ -287,6 +295,17 @@ export default function MyBookings() {
                         {Number(b.charges_total || 0) > 0 && (
                           <p className="tabular-nums text-[11px] font-medium text-[#0194F3]">
                             Gồm {formatCurrencyVnd(b.charges_total)} dịch vụ/phụ thu
+                          </p>
+                        )}
+                        {(b.payment_status === 'partial' || refundedAmount > 0) && (
+                          <p className="mt-0.5 tabular-nums text-[11px] font-medium text-[#687176]">
+                            Đã thanh toán {formatCurrencyVnd(paidAmount)} · Còn lại{' '}
+                            <span className="font-semibold text-[#03121A]">
+                              {formatCurrencyVnd(remainingAmount)}
+                            </span>
+                            {refundedAmount > 0
+                              ? ` · Đã hoàn ${formatCurrencyVnd(refundedAmount)}`
+                              : ''}
                           </p>
                         )}
                         <p className="text-xs font-medium text-[#687176]">{nights} đêm</p>

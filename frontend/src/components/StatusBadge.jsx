@@ -7,9 +7,12 @@ import {
   DoorClosed,
   KeyRound,
   Lock,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   User,
+  UserX,
+  Wallet,
   Wrench,
 } from 'lucide-react';
 
@@ -39,6 +42,11 @@ const BOOKING_STATUS_MAP = {
     classes: 'bg-rose-100 text-rose-800 border-rose-200',
     Icon: Ban,
   },
+  no_show: {
+    label: 'Không đến',
+    classes: 'bg-slate-100 text-slate-700 border-slate-200',
+    Icon: UserX,
+  },
 };
 
 const ROOM_STATUS_MAP = {
@@ -65,10 +73,20 @@ const PAYMENT_STATUS_MAP = {
     classes: 'bg-emerald-100 text-emerald-800 border-emerald-200',
     Icon: CheckCircle2,
   },
+  partial: {
+    label: 'Đã đặt cọc',
+    classes: 'bg-amber-100 text-amber-800 border-amber-200',
+    Icon: Wallet,
+  },
   unpaid: {
     label: 'Chưa thanh toán',
     classes: 'bg-slate-100 text-slate-700 border-slate-200',
     Icon: CreditCard,
+  },
+  refunded: {
+    label: 'Đã hoàn tiền',
+    classes: 'bg-purple-100 text-purple-800 border-purple-200',
+    Icon: RotateCcw,
   },
 };
 

@@ -3,25 +3,189 @@ const fs = require('fs');
 const sqlite3 = require('sqlite3');
 const { open } = require('sqlite');
 
-const DB_PATH = path.resolve(__dirname, '../../database/hotel.db');
+function resolveDbPath() {
+  return process.env.DB_PATH
+    ? path.resolve(process.env.DB_PATH)
+    : path.resolve(__dirname, '../../database/hotel.db');
+}
+
+const DB_PATH = resolveDbPath();
 const SCHEMA_PATH = path.resolve(__dirname, '../../database/schema.sql');
 
 let dbInstance = null;
 let txQueue = Promise.resolve();
 
 /**
+ * Nang cap schema mot cach idempotent cho file SQLite cu (bao toan toan bo du lieu va ID).
+ */
+async function migrateSchemaIfNeeded(db) {
+  // 1. Tu dong bo sung cot avatar_url neu file hotel.db cu chua co
+  const userCols = await db.all('PRAGMA table_info(users);');
+  if (!userCols.some((col) => col.name === 'avatar_url')) {
+    await db.exec('ALTER TABLE users ADD COLUMN avatar_url TEXT;');
+  }
+
+  // 2. Nang cap bang bookings (bo sung trang thai no_show + cot thong tin khach & nguon dat)
+  const bookingsTable = await db.get(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bookings'"
+  );
+  const bookingsSql = bookingsTable?.sql || '';
+  const bookingsCols = await db.all('PRAGMA table_info(bookings);');
+  const bookingColNames = new Set(bookingsCols.map((col) => col.name));
+
+  if (
+    !bookingsSql.includes("'no_show'") ||
+    !bookingColNames.has('guest_id_number') ||
+    !bookingColNames.has('guest_note') ||
+    !bookingColNames.has('booking_source')
+  ) {
+    const guestIdExpr = bookingColNames.has('guest_id_number') ? 'guest_id_number' : 'NULL';
+    const guestNoteExpr = bookingColNames.has('guest_note') ? 'guest_note' : 'NULL';
+    const bookingSourceExpr = bookingColNames.has('booking_source')
+      ? "COALESCE(booking_source, 'online')"
+      : "'online'";
+
+    await db.exec('PRAGMA foreign_keys = OFF;');
+    try {
+      await db.exec('BEGIN IMMEDIATE;');
+      try {
+        await db.exec(`
+          CREATE TABLE bookings_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            room_id INTEGER NOT NULL,
+            check_in DATE NOT NULL,
+            check_out DATE NOT NULL,
+            guests_count INTEGER NOT NULL CHECK(guests_count >= 1),
+            total_price REAL NOT NULL CHECK(total_price >= 0),
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'confirmed', 'checked_in', 'completed', 'cancelled', 'no_show')),
+            guest_id_number TEXT,
+            guest_note TEXT,
+            booking_source TEXT NOT NULL DEFAULT 'online' CHECK(booking_source IN ('online', 'walk_in')),
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
+            FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE RESTRICT ON UPDATE CASCADE
+          );
+
+          INSERT INTO bookings_new (
+            id, user_id, room_id, check_in, check_out, guests_count, total_price,
+            status, guest_id_number, guest_note, booking_source, created_at
+          )
+          SELECT
+            id, user_id, room_id, check_in, check_out, guests_count, total_price,
+            status, ${guestIdExpr}, ${guestNoteExpr}, ${bookingSourceExpr}, created_at
+          FROM bookings;
+
+          DROP TABLE bookings;
+          ALTER TABLE bookings_new RENAME TO bookings;
+        `);
+        await db.exec('COMMIT;');
+      } catch (err) {
+        try {
+          await db.exec('ROLLBACK;');
+        } catch (_) {
+          // Bo qua neu transaction da dong
+        }
+        throw err;
+      }
+    } finally {
+      await db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  // 3. Nang cap bang payments (bo sung partial/refunded + paid_amount, refunded_amount)
+  const paymentsTable = await db.get(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'payments'"
+  );
+  const paymentsSql = paymentsTable?.sql || '';
+  const paymentsCols = await db.all('PRAGMA table_info(payments);');
+  const paymentColNames = new Set(paymentsCols.map((col) => col.name));
+
+  if (
+    !paymentsSql.includes("'partial'") ||
+    !paymentColNames.has('paid_amount') ||
+    !paymentColNames.has('refunded_amount')
+  ) {
+    const paidAmountExpr = paymentColNames.has('paid_amount')
+      ? 'paid_amount'
+      : "CASE WHEN status = 'paid' THEN amount ELSE 0 END";
+    const refundedAmountExpr = paymentColNames.has('refunded_amount')
+      ? 'refunded_amount'
+      : '0';
+
+    await db.exec('PRAGMA foreign_keys = OFF;');
+    try {
+      await db.exec('BEGIN IMMEDIATE;');
+      try {
+        await db.exec(`
+          CREATE TABLE payments_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            booking_id INTEGER NOT NULL UNIQUE,
+            amount REAL NOT NULL CHECK(amount >= 0),
+            paid_amount REAL NOT NULL DEFAULT 0 CHECK(paid_amount >= 0),
+            refunded_amount REAL NOT NULL DEFAULT 0 CHECK(refunded_amount >= 0),
+            method TEXT NOT NULL DEFAULT 'cash' CHECK(method IN ('cash', 'transfer', 'card')),
+            status TEXT NOT NULL DEFAULT 'unpaid' CHECK(status IN ('unpaid', 'partial', 'paid', 'refunded')),
+            paid_at DATETIME,
+            FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE ON UPDATE CASCADE
+          );
+
+          INSERT INTO payments_new (
+            id, booking_id, amount, paid_amount, refunded_amount, method, status, paid_at
+          )
+          SELECT
+            id, booking_id, amount, ${paidAmountExpr}, ${refundedAmountExpr}, method, status, paid_at
+          FROM payments;
+
+          DROP TABLE payments;
+          ALTER TABLE payments_new RENAME TO payments;
+        `);
+        await db.exec('COMMIT;');
+      } catch (err) {
+        try {
+          await db.exec('ROLLBACK;');
+        } catch (_) {
+          // Bo qua neu transaction da dong
+        }
+        throw err;
+      }
+    } finally {
+      await db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  // 4. Backfill lich su giao dich cho cac don da thanh toan truoc khi co bang payment_transactions
+  await db.run(`
+    INSERT INTO payment_transactions (booking_id, type, amount, method, note, created_at)
+    SELECT
+      p.booking_id,
+      'payment',
+      p.paid_amount,
+      p.method,
+      'Đồng bộ thanh toán ban đầu',
+      COALESCE(p.paid_at, CURRENT_TIMESTAMP)
+    FROM payments p
+    WHERE p.paid_amount > 0
+      AND NOT EXISTS (
+        SELECT 1 FROM payment_transactions pt WHERE pt.booking_id = p.booking_id
+      )
+  `);
+}
+
+/**
  * Khoi tao va tra ve ket noi SQLite dung chung (Singleton).
- * Tu dong bat PRAGMA foreign_keys = ON va tao bang tu schema.sql.
+ * Tu dong bat PRAGMA foreign_keys = ON, tao bang tu schema.sql va migrate neu can.
  */
 async function getDb() {
   if (dbInstance) {
     return dbInstance;
   }
 
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+  const dbPath = resolveDbPath();
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
   const db = await open({
-    filename: DB_PATH,
+    filename: dbPath,
     driver: sqlite3.Database,
   });
 
@@ -31,20 +195,23 @@ async function getDb() {
   const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
   await db.exec(schemaSql);
 
-  // Tu dong bo sung cot avatar_url neu file hotel.db cu chua co
-  try {
-    const userCols = await db.all('PRAGMA table_info(users);');
-    if (!userCols.some((col) => col.name === 'avatar_url')) {
-      await db.exec('ALTER TABLE users ADD COLUMN avatar_url TEXT;');
-    }
-  } catch (err) {
-    console.warn('Khong the kiem tra/bo sung cot avatar_url:', err.message);
-  }
-
+  await migrateSchemaIfNeeded(db);
   await reconcileRoomStatuses(db);
 
   dbInstance = db;
   return dbInstance;
+}
+
+/**
+ * Dong ket noi SQLite hien tai va reset singleton (huu ich cho automated tests).
+ */
+async function closeDb() {
+  await txQueue;
+  if (dbInstance) {
+    const toClose = dbInstance;
+    dbInstance = null;
+    await toClose.close();
+  }
 }
 
 /**
@@ -92,4 +259,12 @@ function withTransaction(fn) {
   return resultPromise;
 }
 
-module.exports = { getDb, withTransaction, reconcileRoomStatuses, DB_PATH, SCHEMA_PATH };
+module.exports = {
+  getDb,
+  closeDb,
+  migrateSchemaIfNeeded,
+  withTransaction,
+  reconcileRoomStatuses,
+  DB_PATH,
+  SCHEMA_PATH,
+};

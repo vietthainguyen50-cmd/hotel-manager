@@ -1,96 +1,75 @@
 # Aurora Hotel — Hệ thống Quản lý Khách sạn & Đặt phòng
 
-Dự án đồ án xây dựng hệ thống quản lý khách sạn và đặt phòng trực tuyến (Full-stack JavaScript: Node.js + Express + SQLite ở Backend và React + Vite + Tailwind CSS theo phong cách Traveloka UI ở Frontend).
+Ứng dụng full-stack quản lý khách sạn và đặt phòng trực tuyến (Node.js + Express + SQLite ở Backend; React + Vite + Tailwind CSS theo phong cách Traveloka UI ở Frontend).
 
-## Kiến trúc hệ thống
+## Tính năng chính
 
-- **Backend (`backend/`):** Express 5 + SQLite 3 (5 bảng có khóa ngoại: `users`, `room_types`, `rooms`, `bookings`, `payments`), xác thực JWT, mã hóa mật khẩu `bcryptjs` và phân quyền 3 vai trò (`authorizeRoles`).
-- **Frontend (`frontend/`):** React 19 + React Router 7 + Tailwind CSS v4 + Lucide Icons + Recharts (biểu đồ thống kê) + React Hot Toast (thông báo), sử dụng `Temporal.PlainDate` cho tính ngày chính xác theo lịch địa phương.
-- **Thanh toán & Hóa đơn:** Tích hợp mã QR chuyển khoản VietQR động mô phỏng (`img.vietqr.io`) và xuất hóa đơn bản in chuẩn A4 (`window.print()`).
-
-```text
-/
-├── backend/
-│   ├── database/
-│   │   ├── hotel.db          # CSDL SQLite (tự sinh khi chạy seed hoặc server)
-│   │   ├── schema.sql        # Định nghĩa 5 bảng có khóa ngoại & RBAC
-│   │   └── seed.js           # Khởi tạo tài khoản mẫu, phòng & 4 tháng dữ liệu đơn
-│   ├── src/
-│   │   ├── config/db.js      # Kết nối SQLite & quản lý transaction
-│   │   ├── controllers/      # authController, roomController, bookingController, adminController
-│   │   ├── middlewares/      # Xác thực JWT & phân quyền authorizeRoles
-│   │   ├── routes/           # /api/auth, /api/rooms, /api/room-types, /api/bookings, /api/admin
-│   │   ├── utils/            # Xử lý ngày YYYY-MM-DD
-│   │   └── server.js         # Entry point (Port 5000)
-│   └── package.json
-├── frontend/
-│   ├── public/               # Favicon & ảnh Hero Banner khách sạn
-│   ├── src/
-│   │   ├── components/       # Navbar, RoomCard, ProtectedRoute, Dialogs, VietQRModal, InvoiceModal
-│   │   ├── context/          # AuthContext (lưu phiên JWT & vai trò)
-│   │   ├── pages/            # Home, RoomDetail, Login, Register, MyBookings, AdminDashboard
-│   │   ├── services/api.js   # Cấu hình Axios trỏ về http://localhost:5000/api
-│   │   ├── utils/            # Temporal.PlainDate, validation, icons, polyfills
-│   │   └── App.jsx           # Định tuyến & Toaster
-│   └── package.json
-└── README.md
-```
-
-## Chức năng theo 3 vai trò (RBAC)
-
-- **Khách hàng (`guest`):**
-  - Tìm phòng trống theo ngày nhận/trả, số khách, lọc theo hạng phòng, khoảng giá và sắp xếp theo giá.
-  - Xem chi tiết phòng, kiểm tra lịch đã đặt, tự động tính tổng tiền và đặt phòng.
-  - Quản lý *Đơn đặt phòng của tôi*: lọc theo trạng thái, hủy đơn chờ/đã xác nhận, thanh toán mã VietQR mô phỏng và in hóa đơn A4.
+- **Khách hàng (`guest`):** Tìm phòng trống theo ngày/số khách/hạng phòng/giá, đặt phòng với kiểm tra chống trùng lịch phía server, thanh toán mã **VietQR** (tự động tính số tiền còn lại nếu đã cọc), hủy đơn và in hóa đơn A4.
 - **Lễ tân (`staff`):**
-  - Truy cập khu vực điều hành (`/admin`) với menu dành riêng cho lễ tân.
-  - Xem và tìm kiếm toàn bộ đơn đặt phòng; thực hiện duyệt đơn, check-in, check-out, xác nhận thanh toán, hủy đơn và in hóa đơn.
-  - Theo dõi và cập nhật nhanh tình trạng phòng (`Phòng trống`, `Đang có khách`, `Đang bảo trì`).
+  - Tạo đơn trực tiếp tại quầy (**Walk-in**) kèm **CCCD/Hộ chiếu**, tùy chọn check-in ngay và thu tiền cọc ban đầu.
+  - Duyệt đơn, check-in/check-out (tự đồng bộ trạng thái phòng và khóa chuyển thủ công sang `occupied`), đánh dấu **Không đến (`no_show`)** để giải phóng quỹ phòng.
+  - Quản lý **Sổ giao dịch thanh toán**: đặt cọc (`deposit`), thanh toán (`payment`), hoàn tiền (`refund`) và tự đồng bộ trạng thái `unpaid` / `partial` / `paid` / `refunded`.
+  - Thêm/xóa **Dịch vụ phát sinh & Phụ thu** (`booking_charges`), gia hạn ngày hoặc đổi phòng ngay cả khi đang lưu trú (`checked_in`), và xem lịch phòng trực quan theo timeline.
 - **Quản trị viên (`admin`):**
-  - Toàn quyền nghiệp vụ của lễ tân, kèm tab **Tổng quan** (4 thẻ KPI và 2 biểu đồ Recharts: doanh thu theo tháng & tỷ lệ đơn theo trạng thái).
-  - **Quản lý Phòng** (thêm/sửa/xóa phòng) và **Quản lý Loại phòng** (CRUD loại phòng, bảo vệ ràng buộc khóa ngoại khi xóa).
-  - **Quản lý Người dùng**: tìm kiếm, lọc vai trò, thêm nhân viên mới, đổi vai trò và khóa/mở khóa tài khoản (chặn tự hạ quyền hoặc tự khóa chính mình).
+  - Toàn quyền lễ tân, kèm **Bảng điều khiển KPI khách sạn** (Tỷ lệ lấp đầy `Occupancy`, Giá phòng TB `ADR`, `RevPAR`, Thực thu theo kỳ) và biểu đồ Recharts.
+  - Xuất báo cáo **CSV chuẩn UTF-8 BOM** (mở tiếng Việt chuẩn trong Excel): danh sách đơn, giao dịch doanh thu, danh sách khách lưu trú kèm CCCD.
+  - CRUD Phòng, Loại phòng và Quản lý người dùng (phân quyền, khóa/mở khóa tài khoản).
+
+## Công nghệ sử dụng
+
+- **Backend (`backend/`):** Node.js, Express 5, SQLite 3 (7 bảng có khóa ngoại: `users`, `room_types`, `rooms`, `bookings`, `payments`, `booking_charges`, `payment_transactions`), JWT, `bcryptjs`, `multer`, test tích hợp bằng `node:test`.
+- **Frontend (`frontend/`):** React 19 (lazy-load trang quản trị), React Router 7, Tailwind CSS v4, Lucide Icons, Recharts, React Hot Toast, `Temporal.PlainDate`, `oxlint`.
 
 ## Tài khoản kiểm thử (Dữ liệu mẫu)
 
-| Vai trò | Email | Mật khẩu | Quyền hạn chính |
-| :--- | :--- | :--- | :--- |
-| **Quản trị viên (`admin`)** | `admin@hotel.com` | `123456` | Toàn quyền thống kê, phòng, loại phòng, đơn đặt và người dùng |
-| **Lễ tân (`staff`)** | `letan@hotel.com` | `123456` | Duyệt đơn, check-in/out, thanh toán, in hóa đơn và đổi trạng thái phòng |
-| **Khách hàng (`guest`)** | `khach@gmail.com` | `123456` | Tìm phòng, đặt phòng, thanh toán VietQR, xem/hủy đơn và in hóa đơn |
+| Vai trò | Email | Mật khẩu |
+| :--- | :--- | :--- |
+| **Quản trị viên (`admin`)** | `admin@hotel.com` | `123456` |
+| **Lễ tân (`staff`)** | `letan@hotel.com` | `123456` |
+| **Khách hàng (`guest`)** | `khach@gmail.com` | `123456` |
 
-## Hướng dẫn cài đặt & khởi chạy
+## Cài đặt & Khởi chạy cục bộ
 
-Yêu cầu môi trường: **Node.js >= 18** (khuyến nghị Node 20/22/24).
+Yêu cầu: **Node.js >= 18** (khuyến nghị Node 20/22).
 
-### 1. Khởi chạy Backend (Port 5000)
+### 1. Backend (Port 5000)
 
 ```bash
 cd backend
 npm install
-npm run seed
-npm start
+npm run seed   # Khởi tạo dữ liệu mẫu (3 tài khoản, 4 hạng phòng, 12 phòng, đơn mẫu)
+npm run dev    # Chạy chế độ phát triển (tự reload) hoặc npm start
 ```
 
-> Ghi chú: Lệnh `npm run seed` khởi tạo 3 tài khoản mẫu, 4 hạng phòng, 12 phòng và 15 đơn đặt phòng phân bổ trong 4 tháng gần nhất. Để chạy tự động reload khi phát triển, dùng `npm run dev`.
+Chạy kiểm thử tự động (dùng SQLite tạm trong `os.tmpdir()`, không chạm tới `hotel.db`):
 
-### 2. Khởi chạy Frontend (Port 5173)
+```bash
+cd backend
+npm test
+```
 
-Mở terminal mới tại thư mục gốc dự án:
+### 2. Frontend (Port 5173)
 
 ```bash
 cd frontend
 npm install
-npm run dev
+npm run dev    # http://localhost:5173
 ```
 
-Truy cập ứng dụng tại: **http://localhost:5173**
+Kiểm tra lint và build production:
 
-## Các API chính
+```bash
+cd frontend
+npm run lint
+npm run build
+```
 
-- **Auth:** `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
-- **Phòng & Loại phòng:** `GET /api/rooms`, `GET /api/rooms/:id`, `GET /api/room-types`, `POST/PUT/DELETE /api/room-types` (`admin`)
-- **Đặt phòng (`guest`+):** `POST /api/bookings`, `GET /api/bookings/my`, `PATCH /api/bookings/:id/cancel`
-- **Quản trị & Lễ tân:**
-  - `GET /api/admin/bookings`, `PATCH /api/admin/bookings/:id/status`, `PATCH /api/admin/bookings/:id/payment`, `GET /api/admin/rooms`, `PATCH /api/admin/rooms/:id/status` (`admin`, `staff`)
-  - `GET /api/admin/stats`, `POST/PUT/DELETE /api/admin/rooms`, `GET/POST /api/admin/users`, `PATCH /api/admin/users/:id/role`, `PATCH /api/admin/users/:id/status` (`admin`)
+## Triển khai nhanh (Render + Vercel)
+
+- **Backend trên Render (Web Service):**
+  - Root Directory: `backend`, Build Command: `npm install`, Start Command: `npm start`.
+  - Biến môi trường bắt buộc: `NODE_ENV=production`, `JWT_SECRET=<chuỗi bí mật dài>`, `CLIENT_URL=https://<domain-vercel>`.
+  - Gắn Persistent Disk (ví dụ `/var/data`) và đặt `DB_PATH=/var/data/hotel.db` để giữ dữ liệu SQLite qua các lần deploy; chạy `npm run seed` một lần trong Shell để tạo tài khoản quản trị ban đầu.
+- **Frontend trên Vercel:**
+  - Root Directory: `frontend`, Framework Preset: `Vite`, Output Directory: `dist`.
+  - Biến môi trường: `VITE_API_URL=https://<domain-render>/api`.

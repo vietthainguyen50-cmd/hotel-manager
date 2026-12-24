@@ -1,7 +1,14 @@
 const jwt = require('jsonwebtoken');
 const { getDb } = require('../config/db');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'hotel_manager_secret_key_2026_dev';
+const DEV_JWT_FALLBACK = 'hotel_manager_secret_key_2026_dev';
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  throw new Error('JWT_SECRET environment variable is required in production.');
+}
+if (!process.env.JWT_SECRET) {
+  console.warn('[auth] JWT_SECRET is not set; using development fallback secret.');
+}
+const JWT_SECRET = process.env.JWT_SECRET || DEV_JWT_FALLBACK;
 
 /**
  * Middleware xac thuc JWT tu header Authorization: Bearer <token>.
