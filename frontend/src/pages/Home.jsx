@@ -60,15 +60,6 @@ export default function Home() {
   const [sortBy, setSortBy] = useState('default');
   const [activeFilterLabel, setActiveFilterLabel] = useState('');
 
-  const fetchRoomTypes = useCallback(async () => {
-    try {
-      const res = await api.get('/room-types');
-      setRoomTypes(res.data.room_types || []);
-    } catch {
-      // Khong chan trang chu neu chi loi tai danh muc loai phong
-    }
-  }, []);
-
   const fetchRooms = useCallback(async (params = {}) => {
     setLoading(true);
     setError('');
@@ -85,9 +76,42 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    fetchRoomTypes();
-    fetchRooms();
-  }, [fetchRoomTypes, fetchRooms]);
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const res = await api.get('/room-types');
+        if (!cancelled) {
+          setRoomTypes(res.data.room_types || []);
+        }
+      } catch {
+        // Khong chan trang chu neu chi loi tai danh muc loai phong
+      }
+    })();
+
+    (async () => {
+      try {
+        const res = await api.get('/rooms');
+        if (!cancelled) {
+          setRooms(res.data.rooms || []);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err.response?.data?.message || 'Không thể tải danh sách phòng. Vui lòng thử lại.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const buildFilterSummary = useCallback(
     (nextCheckIn, nextCheckOut, nextGuests, nextTypeId) => {

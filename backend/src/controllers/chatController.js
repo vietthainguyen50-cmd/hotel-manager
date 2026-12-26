@@ -140,6 +140,7 @@ function normalizeHistory(rawHistory) {
         .trim();
     }
     if (!text) continue;
+    text = text.slice(0, 1000);
 
     // Gemini expects conversation history to start with a user turn
     if (contents.length === 0 && role !== 'user') continue;
@@ -266,6 +267,11 @@ async function chatWithAssistant(req, res, next) {
     if (!rawMessage) {
       return res.status(400).json({
         message: 'Vui lòng nhập nội dung câu hỏi.',
+      });
+    }
+    if (rawMessage.length > 1000) {
+      return res.status(400).json({
+        message: 'Tin nhắn quá dài (tối đa 1.000 ký tự). Vui lòng rút gọn câu hỏi.',
       });
     }
 

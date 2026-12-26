@@ -12,7 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import api from '../services/api';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import { RoomStatusBadge } from '../components/StatusBadge';
 import {
   addDaysIso,
@@ -49,6 +49,7 @@ export default function RoomDetail() {
   const [checkOut, setCheckOut] = useState(defaultCheckOut);
   const [guestsCount, setGuestsCount] = useState(defaultGuests);
   const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [guestNote, setGuestNote] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -159,6 +160,7 @@ export default function RoomDetail() {
         check_out: checkOut,
         guests_count: parsedGuests,
         payment_method: paymentMethod,
+        guest_note: guestNote.trim(),
       });
 
       const okMsg =
@@ -482,6 +484,30 @@ export default function RoomDetail() {
                   ))}
                 </div>
               </fieldset>
+
+              <div className="form-field">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="booking-guest-note"
+                    className="text-xs font-semibold text-[#03121A]"
+                  >
+                    Ghi chú / Yêu cầu đặc biệt (tùy chọn)
+                  </label>
+                  <span className="tabular-nums text-[11px] font-medium text-[#687176]">
+                    {guestNote.length}/500
+                  </span>
+                </div>
+                <textarea
+                  id="booking-guest-note"
+                  name="guest_note"
+                  rows={3}
+                  maxLength={500}
+                  value={guestNote}
+                  onChange={(e) => setGuestNote(e.target.value)}
+                  placeholder="Ví dụ: Nhận phòng sớm, ưu tiên tầng cao, không hút thuốc..."
+                  className="form-control resize-y"
+                />
+              </div>
 
               {/* Price Calculation Summary */}
               <div className="rounded-xl border border-[#E5E7EB] bg-[#F7F9FA] p-4">

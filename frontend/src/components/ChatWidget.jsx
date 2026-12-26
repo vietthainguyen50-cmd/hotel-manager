@@ -132,6 +132,19 @@ export default function ChatWidget() {
     const text = String(rawText || '').trim();
     if (!text || isSending) return;
 
+    if (text.length > 1000) {
+      msgCounterRef.current += 1;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `error-${msgCounterRef.current}`,
+          role: 'model',
+          content: 'Tin nhắn quá dài (tối đa 1.000 ký tự). Vui lòng rút gọn câu hỏi của bạn nhé.',
+        },
+      ]);
+      return;
+    }
+
     const historyPayload = messages
       .slice(1)
       .slice(-6)
@@ -177,15 +190,17 @@ export default function ChatWidget() {
       if (!isMountedRef.current) return;
 
       const serverMsg = error?.response?.data?.message;
+      const isRateLimited = error?.response?.status === 429;
+      const fallbackMsg = isRateLimited
+        ? 'Bạn đang gửi tin nhắn quá nhanh. Vui lòng chờ vài phút rồi thử lại nhé.'
+        : 'Xin lỗi, hiện không thể kết nối đến trợ lý tư vấn. Vui lòng thử lại sau ít phút.';
       msgCounterRef.current += 1;
       setMessages((prev) => [
         ...prev,
         {
           id: `error-${msgCounterRef.current}`,
           role: 'model',
-          content:
-            serverMsg ||
-            'Xin lỗi, hiện không thể kết nối đến trợ lý tư vấn. Vui lòng thử lại sau ít phút.',
+          content: serverMsg || fallbackMsg,
         },
       ]);
     } finally {

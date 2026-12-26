@@ -13,6 +13,7 @@ const TEMP_DB_PATH = path.join(
 process.env.DB_PATH = TEMP_DB_PATH;
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key';
+process.env.GEMINI_API_KEY = '';
 
 const app = require('../src/server');
 const dbModule = require('../src/config/db');
@@ -490,5 +491,114 @@ describe('Aurora Hotel API integration tests', () => {
     const csvText = csvRes.data.toString('utf8');
     assert.ok(csvText.includes('079200098765'), 'CSV should include walk-in CCCD');
     assert.ok(csvText.includes('001200012345'), 'CSV should include check-in CCCD');
+  });
+
+  it('9. enforces RBAC: guest and staff get 403 on admin-only endpoints', async () => {
+    const adminOnlyCalls = [
+      ['GET', '/api/admin/stats'],
+      ['GET', '/api/admin/users'],
+      [
+        'POST',
+        '/api/admin/rooms',
+        { room_number: '999', room_type_id: 1, floor: 9, status: 'available' },
+      ],
+    ];
+
+    for (const token of [guestToken, staffToken]) {
+      for (const [method, urlPath, body] of adminOnlyCalls) {
+        const res = await api(method, urlPath, { token, body });
+        assert.equal(res.status, 403, `Expected 403 for ${method} ${urlPath}`);
+      }
+    }
+  });
+
+  it('10. sets security headers and validates /api/chat input length with fallback reply', async () => {
+    const healthRes = await api('GET', '/api/health');
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(healthRes.headers.get('cross-origin-resource-policy'), 'cross-origin');
+
+    const emptyRes = await api('POST', '/api/chat', { body: { message: '   ' } });
+    assert.equal(emptyRes.status, 400);
+
+    const tooLongRes = await api('POST', '/api/chat', {
+      body: { message: 'a'.repeat(1001) },
+    });
+    assert.equal(tooLongRes.status, 400);
+
+    const okRes = await api('POST', '/api/chat', {
+      body: {
+        message: 'Phòng rẻ nhất là phòng nào?',
+        history: [{ role: 'user', text: 'x'.repeat(1200) }],
+      },
+    });
+    assert.equal(okRes.status, 200);
+    assert.equal(typeof okRes.data.reply, 'string');
+    assert.ok(okRes.data.reply.length > 0);
+  });
+
+  it('11. saves guest_note on online booking and rejects notes over 500 chars', async () => {
+    const tooLongNoteRes = await api('POST', '/api/bookings', {
+      token: guestToken,
+      body: {
+        room_id: room201Id,
+        check_in: isoOffset(30),
+        check_out: isoOffset(32),
+        guests_count: 2,
+        guest_note: 'n'.repeat(501),
+      },
+    });
+    assert.equal(tooLongNoteRes.status, 400);
+
+    const note = 'Cần phòng yên tĩnh tầng cao, check-in lúc 15:00';
+    const createRes = await api('POST', '/api/bookings', {
+      token: guestToken,
+      body: {
+        room_id: room201Id,
+        check_in: isoOffset(30),
+        check_out: isoOffset(32),
+        guests_count: 2,
+        payment_method: 'transfer',
+        guest_note: `  ${note}  `,
+      },
+    });
+    assert.equal(createRes.status, 201);
+    const createdId = createRes.data.booking.id;
+    assert.equal(createRes.data.booking.guest_note, note);
+    assert.equal(createRes.data.booking.booking_source, 'online');
+
+    const myRes = await api('GET', '/api/bookings/my', { token: guestToken });
+    assert.equal(myRes.status, 200);
+    const mine = myRes.data.bookings.find((b) => b.id === createdId);
+    assert.ok(mine);
+    assert.equal(mine.guest_note, note);
+
+    const adminRes = await api('GET', '/api/admin/bookings', { token: adminToken });
+    assert.equal(adminRes.status, 200);
+    const adminBooking = adminRes.data.bookings.find((b) => b.id === createdId);
+    assert.ok(adminBooking);
+    assert.equal(adminBooking.guest_note, note);
+  });
+
+  it('12. creates all 7 performance indexes in SQLite schema', async () => {
+    const expectedIndexes = [
+      'idx_rooms_room_type_id',
+      'idx_bookings_room_dates',
+      'idx_bookings_user_id',
+      'idx_bookings_status',
+      'idx_bookings_created_at',
+      'idx_booking_charges_booking_id',
+      'idx_payment_transactions_booking_id',
+    ];
+
+    const db = await getDb();
+    const rows = await db.all(
+      `SELECT name FROM sqlite_master WHERE type = 'index'`
+    );
+    const existingNames = new Set(rows.map((r) => r.name));
+
+    for (const indexName of expectedIndexes) {
+      assert.ok(existingNames.has(indexName), `Missing index: ${indexName}`);
+    }
   });
 });

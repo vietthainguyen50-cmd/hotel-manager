@@ -18,6 +18,16 @@ async function createBooking(req, res, next) {
     const checkOut = String(req.body.check_out || '').trim();
     const guestsCount = Number(req.body.guests_count);
     const paymentMethod = String(req.body.payment_method || 'cash').trim();
+    const guestNote =
+      req.body.guest_note !== undefined && req.body.guest_note !== null
+        ? String(req.body.guest_note).trim()
+        : '';
+
+    if (guestNote.length > 500) {
+      return res.status(400).json({
+        message: 'Ghi chú đặt phòng không được vượt quá 500 ký tự.',
+      });
+    }
 
     if (!Number.isInteger(roomId) || roomId < 1) {
       return res.status(400).json({ message: 'Phòng được chọn không hợp lệ.' });
@@ -102,9 +112,9 @@ async function createBooking(req, res, next) {
       const totalPrice = nights * room.base_price;
 
       const bookingResult = await db.run(
-        `INSERT INTO bookings (user_id, room_id, check_in, check_out, guests_count, total_price, status)
-         VALUES (?, ?, ?, ?, ?, ?, 'pending')`,
-        [req.user.id, roomId, checkIn, checkOut, guestsCount, totalPrice]
+        `INSERT INTO bookings (user_id, room_id, check_in, check_out, guests_count, total_price, status, guest_note, booking_source)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 'online')`,
+        [req.user.id, roomId, checkIn, checkOut, guestsCount, totalPrice, guestNote || null]
       );
 
       await db.run(

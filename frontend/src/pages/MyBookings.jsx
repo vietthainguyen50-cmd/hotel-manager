@@ -7,18 +7,19 @@ import {
   CreditCard,
   Hotel,
   Layers,
+  MessageSquareText,
   Printer,
   QrCode,
   Users,
   XCircle,
 } from 'lucide-react';
 import api from '../services/api';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import {
   BookingStatusBadge,
   PaymentStatusBadge,
-  getPaymentMethodLabel,
 } from '../components/StatusBadge';
+import { getPaymentMethodLabel } from '../utils/paymentLabels';
 import ConfirmDialog from '../components/ConfirmDialog';
 import VietQRModal from '../components/VietQRModal';
 import InvoiceModal from '../components/InvoiceModal';
@@ -70,8 +71,31 @@ export default function MyBookings() {
   }, []);
 
   useEffect(() => {
-    loadBookings();
-  }, [loadBookings]);
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const res = await api.get('/bookings/my');
+        if (!cancelled) {
+          setBookings(res.data.bookings || []);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err.response?.data?.message || 'Không thể tải danh sách đơn đặt phòng.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleConfirmCancel = async () => {
     if (!cancelTarget) return;
@@ -311,6 +335,19 @@ export default function MyBookings() {
                         <p className="text-xs font-medium text-[#687176]">{nights} đêm</p>
                       </div>
                     </div>
+
+                    {b.guest_note && (
+                      <div className="flex items-start gap-2 rounded-lg border border-[#E5E7EB] bg-[#F7F9FA] px-3 py-2 text-xs text-[#03121A]">
+                        <MessageSquareText
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0194F3]"
+                          aria-hidden="true"
+                        />
+                        <p className="min-w-0 break-words">
+                          <span className="font-semibold text-[#687176]">Ghi chú: </span>
+                          {b.guest_note}
+                        </p>
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#E5E7EB] pt-4">
                       <div className="flex flex-wrap items-center gap-3 text-sm text-[#03121A]">

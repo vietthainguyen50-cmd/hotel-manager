@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Building2, Printer, X } from 'lucide-react';
-import { getPaymentMethodLabel } from './StatusBadge';
+import { getPaymentMethodLabel } from '../utils/paymentLabels';
 import {
   calculateNights,
   formatCurrencyVnd,

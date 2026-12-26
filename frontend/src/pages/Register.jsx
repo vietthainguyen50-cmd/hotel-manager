@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Building2, Eye, EyeOff, UserPlus } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import { getRequestErrorMessage, useFormAriaSync } from '../utils/formValidation';
 import { useDocumentTitle } from '../utils/useDocumentTitle';
 
