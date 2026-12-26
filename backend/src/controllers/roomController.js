@@ -26,8 +26,52 @@ function parseAmenities(raw) {
   return [];
 }
 
+function parseGalleryImages(raw) {
+  let items = [];
+  if (Array.isArray(raw)) {
+    items = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        items = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    } else {
+      items = [trimmed];
+    }
+  } else {
+    return [];
+  }
+
+  return items
+    .filter((item) => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 12);
+}
+
+function formatRatingSummary(averageRatingRaw, reviewCountRaw) {
+  const reviewCount = Number(reviewCountRaw ?? 0);
+  const averageRating =
+    reviewCount > 0 && averageRatingRaw !== null && averageRatingRaw !== undefined
+      ? Math.round(Number(averageRatingRaw) * 10) / 10
+      : null;
+  return {
+    average_rating: averageRating,
+    review_count: reviewCount,
+  };
+}
+
 function formatRoomType(rt) {
   if (!rt) return null;
+  const { average_rating, review_count } = formatRatingSummary(
+    rt.average_rating,
+    rt.review_count
+  );
   return {
     id: rt.id,
     name: rt.name,
@@ -36,12 +80,19 @@ function formatRoomType(rt) {
     capacity: Number(rt.capacity),
     amenities: parseAmenities(rt.amenities),
     image_url: rt.image_url || '',
+    gallery_images: parseGalleryImages(rt.gallery_images),
+    average_rating,
+    review_count,
     rooms_count: Number(rt.rooms_count ?? 0),
   };
 }
 
 function formatRoom(row) {
   if (!row) return null;
+  const { average_rating, review_count } = formatRatingSummary(
+    row.average_rating,
+    row.review_count
+  );
   return {
     id: row.id,
     room_number: row.room_number,
@@ -54,6 +105,9 @@ function formatRoom(row) {
     capacity: row.capacity,
     amenities: parseAmenities(row.amenities),
     image_url: row.image_url,
+    gallery_images: parseGalleryImages(row.gallery_images),
+    average_rating,
+    review_count,
   };
 }
 
@@ -64,9 +118,18 @@ async function listRoomTypes(req, res, next) {
   try {
     const db = await getDb();
     const rows = await db.all(
-      `SELECT rt.*, COUNT(r.id) AS rooms_count
+      `SELECT
+         rt.*,
+         COUNT(DISTINCT r.id) AS rooms_count,
+         COALESCE(rv.review_count, 0) AS review_count,
+         rv.average_rating AS average_rating
        FROM room_types rt
        LEFT JOIN rooms r ON r.room_type_id = rt.id
+       LEFT JOIN (
+         SELECT room_type_id, COUNT(*) AS review_count, AVG(rating) AS average_rating
+         FROM reviews
+         GROUP BY room_type_id
+       ) rv ON rv.room_type_id = rt.id
        GROUP BY rt.id
        ORDER BY rt.base_price ASC, rt.id ASC`
     );
@@ -86,6 +149,7 @@ async function createRoomType(req, res, next) {
     const basePrice = Number(req.body.base_price);
     const capacity = Number(req.body.capacity);
     const imageUrl = String(req.body.image_url || '').trim();
+    const galleryImagesJson = JSON.stringify(parseGalleryImages(req.body.gallery_images));
     const amenitiesJson = JSON.stringify(parseAmenities(req.body.amenities));
 
     if (!name) {
@@ -105,13 +169,15 @@ async function createRoomType(req, res, next) {
     }
 
     const result = await db.run(
-      `INSERT INTO room_types (name, description, base_price, capacity, amenities, image_url)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [name, description, basePrice, capacity, amenitiesJson, imageUrl]
+      `INSERT INTO room_types (name, description, base_price, capacity, amenities, image_url, gallery_images)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [name, description, basePrice, capacity, amenitiesJson, imageUrl, galleryImagesJson]
     );
 
     const created = await db.get(
-      `SELECT rt.*, 0 AS rooms_count FROM room_types rt WHERE rt.id = ?`,
+      `SELECT rt.*, 0 AS rooms_count, 0 AS review_count, NULL AS average_rating
+       FROM room_types rt
+       WHERE rt.id = ?`,
       [result.lastID]
     );
     return res.status(201).json({
@@ -150,7 +216,10 @@ async function updateRoomType(req, res, next) {
     }
 
     const db = await getDb();
-    const existing = await db.get('SELECT id FROM room_types WHERE id = ?', [typeId]);
+    const existing = await db.get(
+      'SELECT id, gallery_images FROM room_types WHERE id = ?',
+      [typeId]
+    );
     if (!existing) {
       return res.status(404).json({ message: 'Không tìm thấy loại phòng cần cập nhật.' });
     }
@@ -163,17 +232,30 @@ async function updateRoomType(req, res, next) {
       return res.status(409).json({ message: `Loại phòng "${name}" đã tồn tại.` });
     }
 
+    const galleryImagesJson = Object.hasOwn(req.body, 'gallery_images')
+      ? JSON.stringify(parseGalleryImages(req.body.gallery_images))
+      : existing.gallery_images || '[]';
+
     await db.run(
       `UPDATE room_types
-       SET name = ?, description = ?, base_price = ?, capacity = ?, amenities = ?, image_url = ?
+       SET name = ?, description = ?, base_price = ?, capacity = ?, amenities = ?, image_url = ?, gallery_images = ?
        WHERE id = ?`,
-      [name, description, basePrice, capacity, amenitiesJson, imageUrl, typeId]
+      [name, description, basePrice, capacity, amenitiesJson, imageUrl, galleryImagesJson, typeId]
     );
 
     const updated = await db.get(
-      `SELECT rt.*, COUNT(r.id) AS rooms_count
+      `SELECT
+         rt.*,
+         COUNT(DISTINCT r.id) AS rooms_count,
+         COALESCE(rv.review_count, 0) AS review_count,
+         rv.average_rating AS average_rating
        FROM room_types rt
        LEFT JOIN rooms r ON r.room_type_id = rt.id
+       LEFT JOIN (
+         SELECT room_type_id, COUNT(*) AS review_count, AVG(rating) AS average_rating
+         FROM reviews
+         GROUP BY room_type_id
+       ) rv ON rv.room_type_id = rt.id
        WHERE rt.id = ?
        GROUP BY rt.id`,
       [typeId]
@@ -295,9 +377,17 @@ async function listRooms(req, res, next) {
          rt.base_price,
          rt.capacity,
          rt.amenities,
-         rt.image_url
+         rt.image_url,
+         rt.gallery_images,
+         COALESCE(rv.review_count, 0) AS review_count,
+         rv.average_rating AS average_rating
        FROM rooms r
        JOIN room_types rt ON r.room_type_id = rt.id
+       LEFT JOIN (
+         SELECT room_type_id, COUNT(*) AS review_count, AVG(rating) AS average_rating
+         FROM reviews
+         GROUP BY room_type_id
+       ) rv ON rv.room_type_id = rt.id
        ${whereClause}
        ORDER BY r.floor ASC, r.room_number ASC`,
       params
@@ -335,9 +425,17 @@ async function getRoomById(req, res, next) {
          rt.base_price,
          rt.capacity,
          rt.amenities,
-         rt.image_url
+         rt.image_url,
+         rt.gallery_images,
+         COALESCE(rv.review_count, 0) AS review_count,
+         rv.average_rating AS average_rating
        FROM rooms r
        JOIN room_types rt ON r.room_type_id = rt.id
+       LEFT JOIN (
+         SELECT room_type_id, COUNT(*) AS review_count, AVG(rating) AS average_rating
+         FROM reviews
+         GROUP BY room_type_id
+       ) rv ON rv.room_type_id = rt.id
        WHERE r.id = ?`,
       [roomId]
     );

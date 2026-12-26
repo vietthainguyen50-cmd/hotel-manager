@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BedDouble, Layers, Users } from 'lucide-react';
+import { BedDouble, Layers, Star, Users } from 'lucide-react';
 import { formatCurrencyVnd } from '../utils/dateUtils';
 import { getAmenityIcon } from '../utils/amenityIcons';
 import { RoomStatusBadge } from './StatusBadge';
@@ -12,6 +12,8 @@ export default function RoomCard({ room, searchParamsQuery = '' }) {
   const visibleAmenities = amenities.slice(0, 3);
   const extraCount = Math.max(0, amenities.length - 3);
   const detailUrl = `/rooms/${room.id}${searchParamsQuery ? `?${searchParamsQuery}` : ''}`;
+  const reviewCount = Number(room.review_count || 0);
+  const hasRating = reviewCount > 0 && room.average_rating !== null && room.average_rating !== undefined;
 
   return (
     <article className="group flex flex-col overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-sm transition hover:border-[#0194F3]/40 hover:shadow-md">
@@ -28,6 +30,13 @@ export default function RoomCard({ room, searchParamsQuery = '' }) {
           <div className="flex h-full w-full flex-col items-center justify-center bg-[#ECF8FF] text-[#0194F3]">
             <BedDouble className="h-10 w-10" aria-hidden="true" />
             <span className="mt-1.5 text-xs font-semibold">Phòng {room.room_number}</span>
+          </div>
+        )}
+        {hasRating && (
+          <div className="absolute top-3 left-3 inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-xs font-bold text-[#03121A] shadow-xs backdrop-blur-xs">
+            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" aria-hidden="true" />
+            <span className="tabular-nums">{Number(room.average_rating).toFixed(1)}</span>
+            <span className="tabular-nums font-medium text-[#687176]">({reviewCount})</span>
           </div>
         )}
         <div className="absolute top-3 right-3">

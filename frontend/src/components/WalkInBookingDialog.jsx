@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { UserPlus, X } from 'lucide-react';
+import { Loader2, Tag, Ticket, UserPlus, X } from 'lucide-react';
+import api from '../services/api';
 import {
   addDaysIso,
   calculateNights,
@@ -45,6 +46,10 @@ export default function WalkInBookingDialog({
   const [checkInNow, setCheckInNow] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [initialPayment, setInitialPayment] = useState('0');
+  const [voucherCode, setVoucherCode] = useState('');
+  const [appliedVoucherCode, setAppliedVoucherCode] = useState('');
+  const [voucherInputError, setVoucherInputError] = useState('');
+  const [quoteState, setQuoteState] = useState({ key: '', data: null, error: '' });
   const [validationError, setValidationError] = useState('');
 
   const resetForm = () => {
@@ -61,6 +66,10 @@ export default function WalkInBookingDialog({
     setCheckInNow(true);
     setPaymentMethod('cash');
     setInitialPayment('0');
+    setVoucherCode('');
+    setAppliedVoucherCode('');
+    setVoucherInputError('');
+    setQuoteState({ key: '', data: null, error: '' });
     setValidationError('');
   };
 
@@ -115,7 +124,62 @@ export default function WalkInBookingDialog({
 
   const nights = calculateNights(checkIn, checkOut);
   const nightlyRate = Number(selectedRoom?.base_price || 0);
-  const roomTotal = nights > 0 ? nights * nightlyRate : 0;
+  const baseSubtotal = nights > 0 ? nights * nightlyRate : 0;
+
+  const currentQuoteKey =
+    open && effectiveRoomId && nights >= 1
+      ? `${effectiveRoomId}|${checkIn}|${checkOut}|${appliedVoucherCode}`
+      : '';
+  const quoteLoading = Boolean(currentQuoteKey && quoteState.key !== currentQuoteKey);
+  const quote =
+    currentQuoteKey && quoteState.key === currentQuoteKey ? quoteState.data : null;
+  const quoteError =
+    currentQuoteKey && quoteState.key === currentQuoteKey ? quoteState.error : '';
+
+  useEffect(() => {
+    if (!currentQuoteKey || !effectiveRoomId || nights < 1) return undefined;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const res = await api.post('/pricing/quote', {
+          room_id: Number(effectiveRoomId),
+          check_in: checkIn,
+          check_out: checkOut,
+          voucher_code: appliedVoucherCode || undefined,
+        });
+        if (!cancelled) {
+          setQuoteState({
+            key: currentQuoteKey,
+            data: res.data,
+            error: '',
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setQuoteState({
+            key: currentQuoteKey,
+            data: null,
+            error:
+              err.response?.data?.message ||
+              'Không thể tính báo giá tự động lúc này.',
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentQuoteKey, effectiveRoomId, nights, checkIn, checkOut, appliedVoucherCode]);
+
+  const dynamicAdjustment = quote ? Number(quote.dynamic_adjustment || 0) : 0;
+  const appliedRules = Array.isArray(quote?.applied_rules) ? quote.applied_rules : [];
+  const discountAmount = quote ? Number(quote.discount_amount || 0) : 0;
+  const appliedVoucher = quote?.voucher || null;
+  const roomTotal = quote
+    ? Number(quote.total_price ?? Math.max(0, baseSubtotal + dynamicAdjustment - discountAmount))
+    : baseSubtotal;
   const maxGuests = Math.max(1, Number(selectedRoom?.capacity || 1));
   const minCheckOut = checkIn ? addDaysIso(checkIn, 1) : undefined;
 
@@ -125,6 +189,23 @@ export default function WalkInBookingDialog({
       ? Math.round(parsedInitial)
       : 0;
   const previewRemaining = Math.max(0, roomTotal - previewPaid);
+
+  const handleApplyVoucher = () => {
+    const normalized = voucherCode.trim().toUpperCase();
+    if (!normalized) {
+      setVoucherInputError('Vui lòng nhập mã giảm giá.');
+      return;
+    }
+    setVoucherInputError('');
+    setVoucherCode(normalized);
+    setAppliedVoucherCode(normalized);
+  };
+
+  const handleClearVoucher = () => {
+    setVoucherCode('');
+    setAppliedVoucherCode('');
+    setVoucherInputError('');
+  };
 
   const handleCheckInChange = (nextCheckIn) => {
     setCheckIn(nextCheckIn);
@@ -226,6 +307,7 @@ export default function WalkInBookingDialog({
       payment_method: paymentMethod,
       initial_payment_amount: Math.round(parsedPayment),
       check_in_now: checkInNow,
+      voucher_code: appliedVoucherCode || undefined,
     });
   };
 
@@ -507,6 +589,71 @@ export default function WalkInBookingDialog({
                 </div>
               </div>
 
+              <div>
+                <label
+                  htmlFor={`${idPrefix}-voucher`}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#03121A]"
+                >
+                  <Ticket className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
+                  Mã giảm giá / Voucher{' '}
+                  <span className="font-normal text-[#687176]">(không bắt buộc)</span>
+                </label>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    id={`${idPrefix}-voucher`}
+                    type="text"
+                    value={voucherCode}
+                    onChange={(e) => {
+                      setVoucherCode(e.target.value.toUpperCase());
+                      if (voucherInputError) setVoucherInputError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleApplyVoucher();
+                      }
+                    }}
+                    placeholder="VD: WELCOME10"
+                    className="min-w-0 flex-1 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5 text-sm uppercase text-[#03121A] placeholder:text-[#687176]/70 focus:border-[#0194F3] focus:outline-none"
+                  />
+                  {appliedVoucherCode ? (
+                    <button
+                      type="button"
+                      onClick={handleClearVoucher}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      Gỡ
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleApplyVoucher}
+                      disabled={quoteLoading || !effectiveRoomId || nights < 1}
+                      className="shrink-0 rounded-xl bg-[#0194F3] px-3.5 text-xs font-bold text-white transition hover:bg-[#007CE8] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Áp dụng
+                    </button>
+                  )}
+                </div>
+                {voucherInputError && (
+                  <p role="alert" className="mt-1 text-xs font-medium text-rose-600">
+                    {voucherInputError}
+                  </p>
+                )}
+                {appliedVoucherCode && quote?.voucher_error && (
+                  <p role="alert" className="mt-1 text-xs font-medium text-rose-600">
+                    {quote.voucher_error}
+                  </p>
+                )}
+                {appliedVoucher && !quote?.voucher_error && (
+                  <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                    <Tag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    Đã áp dụng {appliedVoucher.code} (-{formatCurrencyVnd(discountAmount)})
+                  </p>
+                )}
+              </div>
+
               <label
                 htmlFor={`${idPrefix}-checkin-now`}
                 className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[#E5E7EB] bg-[#F7F9FA] px-3.5 py-2.5 text-sm font-medium text-[#03121A]"
@@ -574,6 +721,41 @@ export default function WalkInBookingDialog({
 
           {/* Live Summary Strip */}
           <div className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-[#F7F9FA]">
+            {(appliedRules.length > 0 || dynamicAdjustment !== 0 || discountAmount > 0 || quoteError) && (
+              <div className="flex flex-wrap items-center gap-2 border-b border-[#E5E7EB] bg-white px-4 py-2 text-xs">
+                <span className="tabular-nums text-[#687176]">
+                  Giá gốc: <strong className="text-[#03121A]">{formatCurrencyVnd(baseSubtotal)}</strong>
+                </span>
+                {appliedRules.map((rule) => (
+                  <span
+                    key={rule.id}
+                    className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                  >
+                    {rule.name}
+                  </span>
+                ))}
+                {dynamicAdjustment !== 0 && (
+                  <span
+                    className={`tabular-nums font-semibold ${
+                      dynamicAdjustment > 0 ? 'text-amber-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    ({dynamicAdjustment > 0 ? '+' : ''}
+                    {formatCurrencyVnd(dynamicAdjustment)})
+                  </span>
+                )}
+                {discountAmount > 0 && (
+                  <span className="tabular-nums font-semibold text-emerald-700">
+                    Voucher{appliedVoucher?.code ? ` ${appliedVoucher.code}` : ''}: -{formatCurrencyVnd(discountAmount)}
+                  </span>
+                )}
+                {quoteError && (
+                  <span role="alert" className="font-medium text-amber-700">
+                    {quoteError}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-2 divide-y divide-[#E5E7EB] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
               <div className="px-4 py-3">
                 <p className="text-xs text-[#687176]">Số đêm</p>
@@ -582,7 +764,12 @@ export default function WalkInBookingDialog({
                 </p>
               </div>
               <div className="px-4 py-3">
-                <p className="text-xs text-[#687176]">Tổng tiền phòng</p>
+                <p className="inline-flex items-center gap-1.5 text-xs text-[#687176]">
+                  Tổng tiền phòng
+                  {quoteLoading && (
+                    <Loader2 className="h-3 w-3 animate-spin text-[#0194F3]" aria-hidden="true" />
+                  )}
+                </p>
                 <p className="mt-0.5 tabular-nums text-sm font-bold text-[#03121A]">
                   {formatCurrencyVnd(roomTotal)}
                 </p>

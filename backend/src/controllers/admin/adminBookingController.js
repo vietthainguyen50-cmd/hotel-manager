@@ -2,6 +2,11 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { getDb, withTransaction } = require('../../config/db');
 const { calculateNights, parseIsoDateUtcMs } = require('../../utils/dateUtils');
+const { logAudit } = require('../../utils/auditLogger');
+const {
+  calculateDynamicRoomSubtotal,
+  validateAndComputeVoucher,
+} = require('../../utils/pricingUtils');
 const {
   ALLOWED_TRANSITIONS,
   VALID_PAYMENT_METHODS,
@@ -69,6 +74,11 @@ async function createWalkInBooking(req, res, next) {
       req.body.check_in_now === true ||
       req.body.check_in_now === 1 ||
       req.body.check_in_now === 'true';
+    const rawVoucherCode = req.body.voucher_code;
+    const voucherCode =
+      rawVoucherCode !== undefined && rawVoucherCode !== null
+        ? String(rawVoucherCode).trim().toUpperCase()
+        : '';
 
     if (!guestName) {
       return res.status(400).json({ message: 'Vui lòng nhập họ tên khách lưu trú.' });
@@ -113,7 +123,7 @@ async function createWalkInBooking(req, res, next) {
 
     const createdBooking = await withTransaction(async (db) => {
       const room = await db.get(
-        `SELECT r.id, r.room_number, r.status, rt.base_price, rt.capacity, rt.name AS room_type_name
+        `SELECT r.id, r.room_number, r.room_type_id, r.status, rt.base_price, rt.capacity, rt.name AS room_type_name
          FROM rooms r
          JOIN room_types rt ON r.room_type_id = rt.id
          WHERE r.id = ?`,
@@ -168,7 +178,61 @@ async function createWalkInBooking(req, res, next) {
         throw err;
       }
 
-      const totalPrice = nights * Number(room.base_price);
+      let existingUser = null;
+      if (guestEmail) {
+        existingUser = await db.get('SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1', [
+          guestEmail,
+        ]);
+      }
+      if (!existingUser) {
+        existingUser = await db.get('SELECT id FROM users WHERE phone = ? LIMIT 1', [guestPhone]);
+      }
+
+      const pricing = await calculateDynamicRoomSubtotal(
+        db,
+        room.room_type_id,
+        room.base_price,
+        checkIn,
+        checkOut
+      );
+      const roomSubtotal = pricing.room_subtotal;
+
+      let voucherId = null;
+      let appliedVoucherCode = null;
+      let discountAmount = 0;
+
+      if (voucherCode) {
+        const voucherCheck = await validateAndComputeVoucher(
+          db,
+          voucherCode,
+          roomSubtotal,
+          undefined,
+          existingUser?.id ?? null
+        );
+        if (!voucherCheck.valid) {
+          const err = new Error(voucherCheck.error || 'Mã giảm giá không hợp lệ.');
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const incResult = await db.run(
+          `UPDATE vouchers
+           SET used_count = used_count + 1
+           WHERE id = ? AND (max_uses IS NULL OR used_count < max_uses)`,
+          [voucherCheck.voucher.id]
+        );
+        if (!incResult || incResult.changes !== 1) {
+          const err = new Error('Mã giảm giá đã hết lượt sử dụng.');
+          err.statusCode = 409;
+          throw err;
+        }
+
+        voucherId = voucherCheck.voucher.id;
+        appliedVoucherCode = voucherCheck.voucher.code;
+        discountAmount = voucherCheck.discount_amount;
+      }
+
+      const totalPrice = Math.max(0, roomSubtotal - discountAmount);
       if (initialPaymentAmount > totalPrice) {
         const err = new Error(
           'Số tiền thu trước không được vượt quá tổng tiền phòng của đơn đặt.'
@@ -177,17 +241,9 @@ async function createWalkInBooking(req, res, next) {
         throw err;
       }
 
-      let user = null;
-      if (guestEmail) {
-        user = await db.get('SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1', [guestEmail]);
-      }
-      if (!user) {
-        user = await db.get('SELECT id FROM users WHERE phone = ? LIMIT 1', [guestPhone]);
-      }
-
       let userId;
-      if (user) {
-        userId = user.id;
+      if (existingUser) {
+        userId = existingUser.id;
       } else {
         const generatedEmail =
           guestEmail || `walkin-${Date.now()}-${Math.floor(Math.random() * 1000)}@guest.local`;
@@ -203,8 +259,8 @@ async function createWalkInBooking(req, res, next) {
       const bookingStatus = checkInNow ? 'checked_in' : 'confirmed';
       const bookingResult = await db.run(
         `INSERT INTO bookings
-           (user_id, room_id, check_in, check_out, guests_count, total_price, status, guest_id_number, guest_note, booking_source)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'walk_in')`,
+           (user_id, room_id, check_in, check_out, guests_count, total_price, room_subtotal, voucher_id, voucher_code, discount_amount, status, guest_id_number, guest_note, booking_source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'walk_in')`,
         [
           userId,
           roomId,
@@ -212,6 +268,10 @@ async function createWalkInBooking(req, res, next) {
           checkOut,
           guestsCount,
           totalPrice,
+          roomSubtotal,
+          voucherId,
+          appliedVoucherCode,
+          discountAmount,
           bookingStatus,
           guestIdNumber,
           guestNote || null,
@@ -242,6 +302,25 @@ async function createWalkInBooking(req, res, next) {
       if (checkInNow) {
         await db.run("UPDATE rooms SET status = 'occupied' WHERE id = ?", [roomId]);
       }
+
+      await logAudit(db, req.user, {
+        action: 'booking.walk_in',
+        entityType: 'booking',
+        entityId: bookingId,
+        summary: `Tạo đơn walk-in #${bookingId} phòng ${room.room_number} (${guestName})${checkInNow ? ' & Check-in ngay' : ''}`,
+        metadata: {
+          room_id: roomId,
+          room_number: room.room_number,
+          check_in: checkIn,
+          check_out: checkOut,
+          room_subtotal: roomSubtotal,
+          voucher_code: appliedVoucherCode,
+          discount_amount: discountAmount,
+          total_price: totalPrice,
+          initial_payment_amount: initialPaymentAmount,
+          check_in_now: checkInNow,
+        },
+      });
 
       return getBookingDetailWithCharges(db, bookingId);
     });
@@ -274,6 +353,10 @@ async function updateBookingStatus(req, res, next) {
       req.body.guest_id_number === null ? null : String(req.body.guest_id_number || '').trim() || null;
     const guestNoteVal =
       req.body.guest_note === null ? null : String(req.body.guest_note || '').trim() || null;
+    const forceDirtyCheckin =
+      req.body.force_dirty_checkin === true ||
+      req.body.force_dirty_checkin === 1 ||
+      req.body.force_dirty_checkin === 'true';
 
     if (!Number.isInteger(bookingId) || bookingId < 1) {
       return res.status(400).json({ message: 'Mã đơn đặt phòng không hợp lệ.' });
@@ -302,7 +385,7 @@ async function updateBookingStatus(req, res, next) {
 
       if (nextStatus === 'checked_in') {
         const room = await db.get(
-          'SELECT id, room_number, status FROM rooms WHERE id = ?',
+          'SELECT id, room_number, status, housekeeping_status FROM rooms WHERE id = ?',
           [booking.room_id]
         );
         if (!room) {
@@ -315,6 +398,18 @@ async function updateBookingStatus(req, res, next) {
             `Phòng ${room.room_number} đang bảo trì, không thể thực hiện Check-in.`
           );
           err.statusCode = 409;
+          throw err;
+        }
+        if (room.housekeeping_status !== 'clean' && !forceDirtyCheckin) {
+          const err = new Error(
+            'Phòng hiện chưa sạch (cần dọn/đang kiểm tra). Vui lòng xác nhận vệ sinh hoặc bỏ qua cảnh báo để Check-in.'
+          );
+          err.statusCode = 409;
+          err.payload = {
+            message: err.message,
+            code: 'ROOM_NOT_CLEAN',
+            housekeeping_status: room.housekeeping_status,
+          };
           throw err;
         }
 
@@ -360,7 +455,7 @@ async function updateBookingStatus(req, res, next) {
         );
         if (!otherCheckedIn) {
           await db.run(
-            "UPDATE rooms SET status = 'available' WHERE id = ? AND status != 'maintenance'",
+            "UPDATE rooms SET status = 'available', housekeeping_status = 'dirty' WHERE id = ? AND status != 'maintenance'",
             [booking.room_id]
           );
         }
@@ -404,6 +499,19 @@ async function updateBookingStatus(req, res, next) {
         }
       }
 
+      await logAudit(db, req.user, {
+        action: 'booking.status',
+        entityType: 'booking',
+        entityId: bookingId,
+        summary: `Chuyển trạng thái đơn #${bookingId}: ${booking.status} → ${nextStatus}`,
+        metadata: {
+          from: booking.status,
+          to: nextStatus,
+          room_id: booking.room_id,
+          force_dirty_checkin: forceDirtyCheckin,
+        },
+      });
+
       return getBookingDetailWithCharges(db, bookingId);
     });
 
@@ -412,6 +520,9 @@ async function updateBookingStatus(req, res, next) {
       booking: updatedBooking,
     });
   } catch (error) {
+    if (error.payload) {
+      return res.status(error.statusCode || 409).json(error.payload);
+    }
     if (error.statusCode) {
       return res.status(error.statusCode).json({ message: error.message });
     }
@@ -432,6 +543,10 @@ async function modifyBooking(req, res, next) {
     const hasGuestsCount =
       rawGuestsCount !== undefined && rawGuestsCount !== null && rawGuestsCount !== '';
     const parsedGuestsCount = hasGuestsCount ? Number(rawGuestsCount) : null;
+    const forceDirtyCheckin =
+      req.body.force_dirty_checkin === true ||
+      req.body.force_dirty_checkin === 1 ||
+      req.body.force_dirty_checkin === 'true';
 
     if (!Number.isInteger(bookingId) || bookingId < 1) {
       return res.status(400).json({ message: 'Mã đơn đặt phòng không hợp lệ.' });
@@ -483,7 +598,7 @@ async function modifyBooking(req, res, next) {
       }
 
       const targetRoom = await db.get(
-        `SELECT r.id, r.room_number, r.status, rt.base_price, rt.capacity, rt.name AS room_type_name
+        `SELECT r.id, r.room_number, r.room_type_id, r.status, r.housekeeping_status, rt.base_price, rt.capacity, rt.name AS room_type_name
          FROM rooms r
          JOIN room_types rt ON r.room_type_id = rt.id
          WHERE r.id = ?`,
@@ -527,6 +642,18 @@ async function modifyBooking(req, res, next) {
           err.statusCode = 409;
           throw err;
         }
+        if (targetRoom.housekeeping_status !== 'clean' && !forceDirtyCheckin) {
+          const err = new Error(
+            'Phòng hiện chưa sạch (cần dọn/đang kiểm tra). Vui lòng xác nhận vệ sinh hoặc bỏ qua cảnh báo để Check-in.'
+          );
+          err.statusCode = 409;
+          err.payload = {
+            message: err.message,
+            code: 'ROOM_NOT_CLEAN',
+            housekeeping_status: targetRoom.housekeeping_status,
+          };
+          throw err;
+        }
       }
 
       const overlapConflict = await db.get(
@@ -552,13 +679,34 @@ async function modifyBooking(req, res, next) {
         [bookingId]
       );
       const existingChargesSum = Number(chargesRow.total || 0);
-      const newTotalPrice = nights * Number(targetRoom.base_price) + existingChargesSum;
+      const pricing = await calculateDynamicRoomSubtotal(
+        db,
+        targetRoom.room_type_id,
+        targetRoom.base_price,
+        nextCheckIn,
+        nextCheckOut
+      );
+      const newRoomSubtotal = pricing.room_subtotal;
+      const existingDiscount = Math.max(0, Number(booking.discount_amount || 0));
+      const appliedDiscount = Math.min(existingDiscount, newRoomSubtotal);
+      const newTotalPrice =
+        Math.max(0, newRoomSubtotal - appliedDiscount) + existingChargesSum;
 
       await db.run(
         `UPDATE bookings
-         SET room_id = ?, check_in = ?, check_out = ?, guests_count = ?, total_price = ?
+         SET room_id = ?, check_in = ?, check_out = ?, guests_count = ?,
+             room_subtotal = ?, discount_amount = ?, total_price = ?
          WHERE id = ?`,
-        [nextRoomId, nextCheckIn, nextCheckOut, finalGuestsCount, newTotalPrice, bookingId]
+        [
+          nextRoomId,
+          nextCheckIn,
+          nextCheckOut,
+          finalGuestsCount,
+          newRoomSubtotal,
+          appliedDiscount,
+          newTotalPrice,
+          bookingId,
+        ]
       );
 
       await syncBookingPaymentSummary(db, bookingId);
@@ -572,13 +720,31 @@ async function modifyBooking(req, res, next) {
         );
         if (!otherCheckedInOldRoom) {
           await db.run(
-            "UPDATE rooms SET status = 'available' WHERE id = ? AND status != 'maintenance'",
+            "UPDATE rooms SET status = 'available', housekeeping_status = 'dirty' WHERE id = ? AND status != 'maintenance'",
             [booking.room_id]
           );
         }
 
         await db.run("UPDATE rooms SET status = 'occupied' WHERE id = ?", [nextRoomId]);
       }
+
+      await logAudit(db, req.user, {
+        action: 'booking.modify',
+        entityType: 'booking',
+        entityId: bookingId,
+        summary: `Điều chỉnh đơn #${bookingId}: phòng #${booking.room_id} → #${nextRoomId} (${nextCheckIn} - ${nextCheckOut})`,
+        metadata: {
+          previous_room_id: booking.room_id,
+          room_id: nextRoomId,
+          previous_check_in: booking.check_in,
+          check_in: nextCheckIn,
+          previous_check_out: booking.check_out,
+          check_out: nextCheckOut,
+          room_subtotal: newRoomSubtotal,
+          discount_amount: appliedDiscount,
+          total_price: newTotalPrice,
+        },
+      });
 
       return getBookingDetailWithCharges(db, bookingId);
     });
@@ -588,6 +754,9 @@ async function modifyBooking(req, res, next) {
       booking: updatedBooking,
     });
   } catch (error) {
+    if (error.payload) {
+      return res.status(error.statusCode || 409).json(error.payload);
+    }
     if (error.statusCode) {
       return res.status(error.statusCode).json({ message: error.message });
     }

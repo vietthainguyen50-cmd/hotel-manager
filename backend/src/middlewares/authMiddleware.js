@@ -62,8 +62,40 @@ function authorizeRoles(...roles) {
 
 const requireAdmin = authorizeRoles('admin');
 
+/**
+ * Middleware xac thuc JWT tuy chon: neu co token hop le va tai khoan dang hoat dong thi gan req.user,
+ * neu khong co hoac token khong hop le thi gan req.user = null va van cho qua (khong tra 401/403).
+ */
+async function optionalAuthenticateToken(req, res, next) {
+  req.user = null;
+  try {
+    const authHeader = req.headers.authorization || '';
+    const [scheme, token] = authHeader.split(' ');
+
+    if (scheme !== 'Bearer' || !token) {
+      return next();
+    }
+
+    const decoded = jwt.verify(token, JWT_SECRET);
+    const db = await getDb();
+    const user = await db.get(
+      'SELECT id, full_name, email, phone, role, is_active, avatar_url, created_at FROM users WHERE id = ?',
+      [decoded.id]
+    );
+
+    if (user && Number(user.is_active) !== 0) {
+      req.user = user;
+    }
+    return next();
+  } catch {
+    req.user = null;
+    return next();
+  }
+}
+
 module.exports = {
   authenticateToken,
+  optionalAuthenticateToken,
   authorizeRoles,
   requireAdmin,
   JWT_SECRET,

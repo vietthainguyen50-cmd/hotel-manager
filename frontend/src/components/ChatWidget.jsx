@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Bot, MessageCircle, Send, Sparkles, X } from 'lucide-react';
 import api from '../services/api';
 
@@ -17,13 +18,47 @@ const INITIAL_MESSAGES = [
   },
 ];
 
-function renderInlineFormatting(text) {
-  const tokens = String(text || '').split(/(\*\*[^*]+\*\*|\*(?!\s)[^*]+\*(?!\*))/g);
+const INLINE_TOKEN_RE = /(\[[^\]\n]+\]\([^)\s]+\)|\*\*[^*]+\*\*|\*(?!\s)[^*]+\*(?!\*))/g;
+
+function isSafeInternalPath(href) {
+  if (typeof href !== 'string') return false;
+  const trimmed = href.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return false;
+  }
+  if (/\s/.test(trimmed)) return false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed.charCodeAt(i) <= 31) return false;
+  }
+  return trimmed.startsWith('/rooms/') || trimmed.startsWith('/');
+}
+
+function renderInlineFormatting(text, { allowLinks = false, onLinkClick } = {}) {
+  const tokens = String(text || '').split(INLINE_TOKEN_RE);
   return tokens.map((token, idx) => {
+    if (allowLinks) {
+      const linkMatch = token.match(/^\[([^\]\n]+)\]\(([^)\s]+)\)$/);
+      if (linkMatch) {
+        const [, label, href] = linkMatch;
+        if (isSafeInternalPath(href)) {
+          return (
+            <Link
+              key={idx}
+              to={href.trim()}
+              onClick={onLinkClick}
+              className="mx-0.5 inline-flex items-center rounded-full border border-[#0194F3]/35 bg-[#ECF8FF] px-2.5 py-0.5 text-xs font-semibold text-[#007CE8] transition hover:border-[#0194F3] hover:bg-[#0194F3] hover:text-white"
+            >
+              {label}
+            </Link>
+          );
+        }
+        return label;
+      }
+    }
     if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
       return (
         <strong key={idx} className="font-semibold">
-          {token.slice(2, -2)}
+          {renderInlineFormatting(token.slice(2, -2), { allowLinks, onLinkClick })}
         </strong>
       );
     }
@@ -35,7 +70,7 @@ function renderInlineFormatting(text) {
     ) {
       return (
         <em key={idx} className="italic">
-          {token.slice(1, -1)}
+          {renderInlineFormatting(token.slice(1, -1), { allowLinks, onLinkClick })}
         </em>
       );
     }
@@ -43,7 +78,7 @@ function renderInlineFormatting(text) {
   });
 }
 
-function FormattedMessage({ content }) {
+function FormattedMessage({ content, allowLinks = false, onLinkClick }) {
   const lines = String(content || '').split('\n');
   return (
     <div className="space-y-1.5 break-words leading-relaxed">
@@ -59,12 +94,16 @@ function FormattedMessage({ content }) {
                 •
               </span>
               <span className="min-w-0 flex-1">
-                {renderInlineFormatting(trimmed.slice(2))}
+                {renderInlineFormatting(trimmed.slice(2), { allowLinks, onLinkClick })}
               </span>
             </div>
           );
         }
-        return <p key={index}>{renderInlineFormatting(trimmed)}</p>;
+        return (
+          <p key={index}>
+            {renderInlineFormatting(trimmed, { allowLinks, onLinkClick })}
+          </p>
+        );
       })}
     </div>
   );
@@ -304,7 +343,11 @@ export default function ChatWidget() {
                           : 'rounded-bl-sm border border-[#E5E7EB]/80 bg-[#EEF2F6] text-[#03121A]'
                       }`}
                     >
-                      <FormattedMessage content={msg.content} />
+                      <FormattedMessage
+                        content={msg.content}
+                        allowLinks={!isUser}
+                        onLinkClick={() => setIsOpen(false)}
+                      />
                     </div>
                   </div>
 

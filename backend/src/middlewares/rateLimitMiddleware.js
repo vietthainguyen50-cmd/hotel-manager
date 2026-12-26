@@ -49,9 +49,16 @@ const chatRateLimiter = createRateLimiter({
   message: 'Bạn đã gửi quá nhiều tin nhắn liên tiếp. Vui lòng chờ vài phút rồi thử lại nhé.',
 });
 
+const forgotPasswordRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 5,
+  message: 'Bạn đã yêu cầu đặt lại mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+});
+
 module.exports = {
   createRateLimiter,
   loginRateLimiter,
   registerRateLimiter,
   chatRateLimiter,
+  forgotPasswordRateLimiter,
 };

@@ -4,6 +4,11 @@ const {
   getTodayIsoDate,
   parseIsoDateUtcMs,
 } = require('../utils/dateUtils');
+const {
+  calculateDynamicRoomSubtotal,
+  validateAndComputeVoucher,
+} = require('../utils/pricingUtils');
+const { sendBookingConfirmationEmail } = require('../utils/emailService');
 
 const VALID_PAYMENT_METHODS = ['cash', 'transfer', 'card'];
 
@@ -21,6 +26,10 @@ async function createBooking(req, res, next) {
     const guestNote =
       req.body.guest_note !== undefined && req.body.guest_note !== null
         ? String(req.body.guest_note).trim()
+        : '';
+    const voucherCodeInput =
+      req.body.voucher_code !== undefined && req.body.voucher_code !== null
+        ? String(req.body.voucher_code).trim()
         : '';
 
     if (guestNote.length > 500) {
@@ -63,7 +72,7 @@ async function createBooking(req, res, next) {
 
     const createdBooking = await withTransaction(async (db) => {
       const room = await db.get(
-        `SELECT r.id, r.room_number, r.status, rt.base_price, rt.capacity, rt.name AS room_type_name
+        `SELECT r.id, r.room_number, r.room_type_id, r.status, rt.base_price, rt.capacity, rt.name AS room_type_name
          FROM rooms r
          JOIN room_types rt ON r.room_type_id = rt.id
          WHERE r.id = ?`,
@@ -109,12 +118,72 @@ async function createBooking(req, res, next) {
         throw err;
       }
 
-      const totalPrice = nights * room.base_price;
+      const quote = await calculateDynamicRoomSubtotal(
+        db,
+        room.room_type_id,
+        room.base_price,
+        checkIn,
+        checkOut
+      );
+
+      let voucherId = null;
+      let voucherCode = null;
+      let discountAmount = 0;
+
+      if (voucherCodeInput) {
+        const voucherResult = await validateAndComputeVoucher(
+          db,
+          voucherCodeInput,
+          quote.room_subtotal,
+          undefined,
+          req.user.id
+        );
+        if (!voucherResult.valid) {
+          const err = new Error(voucherResult.error);
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const voucherUpdate = await db.run(
+          `UPDATE vouchers
+           SET used_count = used_count + 1
+           WHERE id = ?
+             AND (max_uses IS NULL OR used_count < max_uses)`,
+          [voucherResult.voucher.id]
+        );
+        if (!voucherUpdate || voucherUpdate.changes !== 1) {
+          const err = new Error('Mã giảm giá đã hết lượt sử dụng.');
+          err.statusCode = 409;
+          throw err;
+        }
+
+        voucherId = voucherResult.voucher.id;
+        voucherCode = voucherResult.voucher.code;
+        discountAmount = voucherResult.discount_amount;
+      }
+
+      const totalPrice = Math.max(0, quote.room_subtotal - discountAmount);
 
       const bookingResult = await db.run(
-        `INSERT INTO bookings (user_id, room_id, check_in, check_out, guests_count, total_price, status, guest_note, booking_source)
-         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 'online')`,
-        [req.user.id, roomId, checkIn, checkOut, guestsCount, totalPrice, guestNote || null]
+        `INSERT INTO bookings (
+           user_id, room_id, check_in, check_out, guests_count,
+           room_subtotal, voucher_id, voucher_code, discount_amount,
+           total_price, status, guest_note, booking_source
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'online')`,
+        [
+          req.user.id,
+          roomId,
+          checkIn,
+          checkOut,
+          guestsCount,
+          quote.room_subtotal,
+          voucherId,
+          voucherCode,
+          discountAmount,
+          totalPrice,
+          guestNote || null,
+        ]
       );
 
       await db.run(
@@ -144,6 +213,12 @@ async function createBooking(req, res, next) {
         [bookingResult.lastID]
       );
     });
+
+    sendBookingConfirmationEmail({
+      to: req.user.email,
+      guestName: req.user.full_name,
+      booking: createdBooking,
+    }).catch(() => {});
 
     const paidAmount = Number(createdBooking.paid_amount || 0);
     const refundedAmount = Number(createdBooking.refunded_amount || 0);
@@ -200,16 +275,34 @@ async function getMyBookings(req, res, next) {
 
     const bookingIds = bookings.map((b) => b.id);
     const placeholders = bookingIds.map(() => '?').join(', ');
-    const chargeRows = await db.all(
-      `SELECT * FROM booking_charges WHERE booking_id IN (${placeholders}) ORDER BY id ASC`,
-      bookingIds
-    );
+    const [chargeRows, reviewRows] = await Promise.all([
+      db.all(
+        `SELECT * FROM booking_charges WHERE booking_id IN (${placeholders}) ORDER BY id ASC`,
+        bookingIds
+      ),
+      db.all(
+        `SELECT id, booking_id, rating, comment, created_at
+         FROM reviews
+         WHERE booking_id IN (${placeholders})`,
+        bookingIds
+      ),
+    ]);
 
     const chargesByBooking = new Map();
     for (const charge of chargeRows) {
       const list = chargesByBooking.get(charge.booking_id) || [];
       list.push(charge);
       chargesByBooking.set(charge.booking_id, list);
+    }
+
+    const reviewByBooking = new Map();
+    for (const rev of reviewRows) {
+      reviewByBooking.set(rev.booking_id, {
+        id: rev.id,
+        rating: Number(rev.rating),
+        comment: rev.comment || '',
+        created_at: rev.created_at,
+      });
     }
 
     const enrichedBookings = bookings.map((b) => {
@@ -219,6 +312,7 @@ async function getMyBookings(req, res, next) {
       const paidAmount = Number(b.paid_amount || 0);
       const refundedAmount = Number(b.refunded_amount || 0);
       const remainingAmount = Math.max(0, Number(b.total_price || 0) - paidAmount);
+      const review = reviewByBooking.get(b.id) || null;
       return {
         ...b,
         paid_amount: paidAmount,
@@ -227,6 +321,8 @@ async function getMyBookings(req, res, next) {
         charges,
         charges_total: chargesTotal,
         room_total: roomTotal,
+        has_review: Boolean(review),
+        review,
       };
     });
 

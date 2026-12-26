@@ -5,11 +5,17 @@ import {
   ArrowLeft,
   BedDouble,
   CalendarCheck,
+  ChevronLeft,
   ChevronRight,
   Info,
   Layers,
+  Loader2,
   ShieldCheck,
+  Star,
+  Tag,
+  Ticket,
   Users,
+  X,
 } from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../context/useAuth';
@@ -43,13 +49,26 @@ export default function RoomDetail() {
   const [room, setRoom] = useState(null);
   const [bookedRanges, setBookedRanges] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [imgError, setImgError] = useState(false);
+  const [activeImgIndex, setActiveImgIndex] = useState(0);
+  const [failedImgUrls, setFailedImgUrls] = useState({});
 
   const [checkIn, setCheckIn] = useState(defaultCheckIn);
   const [checkOut, setCheckOut] = useState(defaultCheckOut);
   const [guestsCount, setGuestsCount] = useState(defaultGuests);
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [guestNote, setGuestNote] = useState('');
+
+  const [voucherCode, setVoucherCode] = useState('');
+  const [appliedVoucherCode, setAppliedVoucherCode] = useState('');
+  const [voucherInputError, setVoucherInputError] = useState('');
+  const [quoteState, setQuoteState] = useState({ key: '', data: null, error: '' });
+
+  const [reviewsState, setReviewsState] = useState({
+    roomTypeId: null,
+    reviews: [],
+    summary: { average_rating: null, total_reviews: 0 },
+    error: '',
+  });
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -96,11 +115,121 @@ export default function RoomDetail() {
   }, [id]);
 
   const nights = calculateNights(checkIn, checkOut);
-  const totalPrice = room ? nights * room.base_price : 0;
+  const currentQuoteKey =
+    room && nights > 0
+      ? `${room.id}|${checkIn}|${checkOut}|${appliedVoucherCode}`
+      : '';
+  const quoteLoading = Boolean(currentQuoteKey && quoteState.key !== currentQuoteKey);
+  const quote =
+    currentQuoteKey && quoteState.key === currentQuoteKey ? quoteState.data : null;
+  const quoteError =
+    currentQuoteKey && quoteState.key === currentQuoteKey ? quoteState.error : '';
+
+  const baseSubtotal = quote
+    ? Number(quote.base_subtotal || 0)
+    : room
+      ? nights * Number(room.base_price || 0)
+      : 0;
+  const dynamicAdjustment = quote ? Number(quote.dynamic_adjustment || 0) : 0;
+  const appliedRules = Array.isArray(quote?.applied_rules) ? quote.applied_rules : [];
+  const discountAmount = quote ? Number(quote.discount_amount || 0) : 0;
+  const appliedVoucher = quote?.voucher || null;
+  const totalPrice = quote
+    ? Number(quote.total_price ?? Math.max(0, baseSubtotal + dynamicAdjustment - discountAmount))
+    : baseSubtotal;
+
+  useEffect(() => {
+    if (!currentQuoteKey || !room || nights <= 0) return undefined;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const res = await api.post('/pricing/quote', {
+          room_id: Number(id),
+          check_in: checkIn,
+          check_out: checkOut,
+          voucher_code: appliedVoucherCode || undefined,
+        });
+        if (!cancelled) {
+          setQuoteState({
+            key: currentQuoteKey,
+            data: res.data,
+            error: '',
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setQuoteState({
+            key: currentQuoteKey,
+            data: null,
+            error:
+              err.response?.data?.message ||
+              'Không thể tính báo giá tự động lúc này.',
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentQuoteKey, room, nights, id, checkIn, checkOut, appliedVoucherCode]);
+
+  const roomTypeId = room?.room_type_id ?? null;
+  useEffect(() => {
+    if (!roomTypeId) return undefined;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const res = await api.get(`/reviews?room_type_id=${roomTypeId}`);
+        if (!cancelled) {
+          setReviewsState({
+            roomTypeId,
+            reviews: Array.isArray(res.data?.reviews) ? res.data.reviews : [],
+            summary: res.data?.summary || { average_rating: null, total_reviews: 0 },
+            error: '',
+          });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setReviewsState({
+            roomTypeId,
+            reviews: [],
+            summary: { average_rating: null, total_reviews: 0 },
+            error:
+              err.response?.data?.message || 'Không thể tải danh sách đánh giá.',
+          });
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [roomTypeId]);
+
   const parsedGuests = Number(guestsCount);
   const exceedsCapacity = Boolean(
     room && guestsCount !== '' && Number.isFinite(parsedGuests) && parsedGuests > room.capacity
   );
+
+  const handleApplyVoucher = () => {
+    const normalized = voucherCode.trim().toUpperCase();
+    if (!normalized) {
+      setVoucherInputError('Vui lòng nhập mã giảm giá trước khi áp dụng.');
+      return;
+    }
+    setVoucherInputError('');
+    setVoucherCode(normalized);
+    setAppliedVoucherCode(normalized);
+  };
+
+  const handleClearVoucher = () => {
+    setVoucherCode('');
+    setAppliedVoucherCode('');
+    setVoucherInputError('');
+  };
 
   const handleCheckInChange = (val) => {
     setCheckIn(val);
@@ -161,6 +290,7 @@ export default function RoomDetail() {
         guests_count: parsedGuests,
         payment_method: paymentMethod,
         guest_note: guestNote.trim(),
+        voucher_code: appliedVoucherCode || undefined,
       });
 
       const okMsg =
@@ -212,6 +342,60 @@ export default function RoomDetail() {
   const amenities = Array.isArray(room.amenities) ? room.amenities : [];
   const isMaintenance = room.status === 'maintenance';
 
+  const gallery = [];
+  const rawCandidates = [
+    room.image_url,
+    ...(Array.isArray(room.gallery_images) ? room.gallery_images : []),
+  ];
+  for (const candidate of rawCandidates) {
+    if (typeof candidate !== 'string') continue;
+    const trimmed = candidate.trim();
+    if (trimmed && !gallery.includes(trimmed)) {
+      gallery.push(trimmed);
+    }
+  }
+  const hasMultipleImages = gallery.length > 1;
+  const safeImgIndex = gallery.length > 0 ? activeImgIndex % gallery.length : 0;
+  const activeImageUrl = gallery[safeImgIndex] || '';
+  const activeImageFailed = !activeImageUrl || Boolean(failedImgUrls[activeImageUrl]);
+
+  const handlePrevImage = () => {
+    if (!hasMultipleImages) return;
+    setActiveImgIndex((prev) => (prev - 1 + gallery.length) % gallery.length);
+  };
+
+  const handleNextImage = () => {
+    if (!hasMultipleImages) return;
+    setActiveImgIndex((prev) => (prev + 1) % gallery.length);
+  };
+
+  const handleGalleryKeyDown = (e) => {
+    if (!hasMultipleImages) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      handlePrevImage();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      handleNextImage();
+    }
+  };
+
+  const reviewsLoading = Boolean(roomTypeId && reviewsState.roomTypeId !== roomTypeId);
+  const reviews = reviewsState.roomTypeId === roomTypeId ? reviewsState.reviews : [];
+  const reviewsError = reviewsState.roomTypeId === roomTypeId ? reviewsState.error : '';
+  const reviewSummary =
+    reviewsState.roomTypeId === roomTypeId
+      ? reviewsState.summary
+      : {
+          average_rating: room.average_rating ?? null,
+          total_reviews: Number(room.review_count || 0),
+        };
+  const totalReviews = Number(reviewSummary.total_reviews || 0);
+  const avgRating =
+    totalReviews > 0 && reviewSummary.average_rating !== null && reviewSummary.average_rating !== undefined
+      ? Number(reviewSummary.average_rating).toFixed(1)
+      : null;
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
       <nav aria-label="Đường dẫn" className="flex flex-wrap items-center gap-2 text-sm text-[#687176]">
@@ -232,13 +416,24 @@ export default function RoomDetail() {
         {/* Left 8 columns: Gallery, Details & Amenities Grid */}
         <div className="space-y-6 lg:col-span-8">
           <div className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-sm">
-            <div className="aspect-[16/10] w-full bg-[#F7F9FA]">
-              {!imgError ? (
+            <div
+              className="group relative aspect-[16/10] w-full bg-[#F7F9FA] outline-none"
+              tabIndex={hasMultipleImages ? 0 : undefined}
+              onKeyDown={handleGalleryKeyDown}
+              aria-label={
+                hasMultipleImages
+                  ? `Bộ sưu tập ảnh phòng ${room.room_number} (${safeImgIndex + 1}/${gallery.length})`
+                  : undefined
+              }
+            >
+              {!activeImageFailed ? (
                 <img
-                  src={getImageUrl(room.image_url)}
-                  alt={`Phòng ${room.room_number} hạng ${room.room_type_name}`}
+                  src={getImageUrl(activeImageUrl)}
+                  alt={`Phòng ${room.room_number} hạng ${room.room_type_name} — ảnh ${safeImgIndex + 1}`}
                   fetchPriority="high"
-                  onError={() => setImgError(true)}
+                  onError={() =>
+                    setFailedImgUrls((prev) => ({ ...prev, [activeImageUrl]: true }))
+                  }
                   className="h-full w-full object-cover"
                 />
               ) : (
@@ -246,7 +441,75 @@ export default function RoomDetail() {
                   <BedDouble className="h-14 w-14" aria-hidden="true" />
                 </div>
               )}
+
+              {hasMultipleImages && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handlePrevImage}
+                    aria-label="Ảnh trước"
+                    className="absolute top-1/2 left-3 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[#03121A] shadow-md transition hover:bg-white focus:ring-2 focus:ring-[#0194F3] focus:outline-none"
+                  >
+                    <ChevronLeft className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNextImage}
+                    aria-label="Ảnh tiếp theo"
+                    className="absolute top-1/2 right-3 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[#03121A] shadow-md transition hover:bg-white focus:ring-2 focus:ring-[#0194F3] focus:outline-none"
+                  >
+                    <ChevronRight className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                  <div className="absolute right-3 bottom-3 rounded-full bg-black/60 px-3 py-1 text-xs font-semibold text-white tabular-nums">
+                    {safeImgIndex + 1} / {gallery.length}
+                  </div>
+                </>
+              )}
             </div>
+
+            {hasMultipleImages && (
+              <div
+                className="flex gap-2.5 overflow-x-auto border-t border-[#E5E7EB] bg-[#F7F9FA] p-3"
+                role="tablist"
+                aria-label="Chọn ảnh phòng"
+              >
+                {gallery.map((url, idx) => {
+                  const isActive = idx === safeImgIndex;
+                  const thumbFailed = Boolean(failedImgUrls[url]);
+                  return (
+                    <button
+                      key={`${url}-${idx}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-label={`Xem ảnh ${idx + 1}`}
+                      onClick={() => setActiveImgIndex(idx)}
+                      className={`relative h-16 w-24 shrink-0 overflow-hidden rounded-lg bg-[#ECF8FF] transition focus:outline-none ${
+                        isActive
+                          ? 'ring-2 ring-[#0194F3] ring-offset-1'
+                          : 'opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      {!thumbFailed ? (
+                        <img
+                          src={getImageUrl(url)}
+                          alt=""
+                          loading="lazy"
+                          onError={() =>
+                            setFailedImgUrls((prev) => ({ ...prev, [url]: true }))
+                          }
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-[#0194F3]">
+                          <BedDouble className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="p-6 sm:p-8">
               <div className="flex flex-wrap items-start justify-between gap-4">
@@ -328,6 +591,117 @@ export default function RoomDetail() {
               )}
             </div>
           </div>
+
+          {/* Guest Reviews Section */}
+          <section
+            aria-labelledby="room-reviews-heading"
+            className="rounded-xl border border-[#E5E7EB] bg-white p-6 shadow-sm sm:p-8"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E5E7EB] pb-4">
+              <div>
+                <h2
+                  id="room-reviews-heading"
+                  className="text-lg font-bold text-[#03121A]"
+                >
+                  Đánh giá từ khách lưu trú
+                </h2>
+                <p className="mt-0.5 text-xs text-[#687176]">
+                  Nhận xét thực tế cho hạng phòng {room.room_type_name}
+                </p>
+              </div>
+
+              {avgRating !== null && (
+                <div className="inline-flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2">
+                  <Star
+                    className="h-5 w-5 fill-amber-400 text-amber-400"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <p className="tabular-nums text-base font-extrabold leading-none text-[#03121A]">
+                      {avgRating} <span className="text-xs font-semibold text-[#687176]">/ 5</span>
+                    </p>
+                    <p className="mt-0.5 text-[11px] font-medium text-amber-900">
+                      Từ {totalReviews} đánh giá
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {reviewsError ? (
+              <p role="alert" className="mt-4 text-sm font-medium text-rose-700">
+                {reviewsError}
+              </p>
+            ) : reviewsLoading ? (
+              <div className="mt-5 space-y-3">
+                {[1, 2].map((idx) => (
+                  <div
+                    key={idx}
+                    className="h-20 animate-pulse rounded-xl border border-[#E5E7EB] bg-[#F7F9FA]"
+                  />
+                ))}
+              </div>
+            ) : reviews.length === 0 ? (
+              <div className="mt-5 rounded-xl border border-dashed border-[#E5E7EB] bg-[#F7F9FA] px-5 py-8 text-center">
+                <Star className="mx-auto h-7 w-7 text-[#CBD5E1]" aria-hidden="true" />
+                <p className="mt-2 text-sm font-semibold text-[#03121A]">
+                  Chưa có đánh giá nào cho hạng phòng này
+                </p>
+                <p className="mt-1 text-xs text-[#687176]">
+                  Hãy là người đầu tiên chia sẻ trải nghiệm sau khi hoàn thành kỳ nghỉ!
+                </p>
+              </div>
+            ) : (
+              <ul className="mt-5 space-y-4 list-none p-0">
+                {reviews.map((rev) => (
+                  <li
+                    key={rev.id}
+                    className="rounded-xl border border-[#E5E7EB] bg-[#F7F9FA] p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#ECF8FF] text-xs font-bold text-[#0194F3]">
+                          {(rev.reviewer_name || 'K').trim().charAt(0).toUpperCase()}
+                        </span>
+                        <div>
+                          <p className="text-sm font-bold text-[#03121A]">
+                            {rev.reviewer_name || 'Khách hàng'}
+                          </p>
+                          <p className="text-[11px] text-[#687176]">
+                            {formatDateVi(rev.created_at)}
+                          </p>
+                        </div>
+                      </div>
+                      <div
+                        className="inline-flex items-center gap-0.5 rounded-full bg-white px-2.5 py-1 border border-[#E5E7EB]"
+                        aria-label={`${rev.rating} trên 5 sao`}
+                      >
+                        {[1, 2, 3, 4, 5].map((starValue) => (
+                          <Star
+                            key={starValue}
+                            className={`h-3.5 w-3.5 ${
+                              starValue <= Number(rev.rating)
+                                ? 'fill-amber-400 text-amber-400'
+                                : 'text-[#CBD5E1]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                        ))}
+                        <span className="ml-1 tabular-nums text-xs font-bold text-[#03121A]">
+                          {rev.rating}/5
+                        </span>
+                      </div>
+                    </div>
+                    {rev.comment && (
+                      <p className="mt-2.5 text-sm leading-relaxed text-[#03121A] break-words">
+                        {rev.comment}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
 
         {/* Right 4 columns: Sticky Booking Card */}
@@ -509,18 +883,139 @@ export default function RoomDetail() {
                 />
               </div>
 
+              {/* Voucher Code Input */}
+              <div className="form-field">
+                <label
+                  htmlFor="booking-voucher-code"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#03121A]"
+                >
+                  <Ticket className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
+                  Mã giảm giá / Voucher (tùy chọn)
+                </label>
+                <div className="mt-1 flex gap-2">
+                  <input
+                    id="booking-voucher-code"
+                    type="text"
+                    value={voucherCode}
+                    onChange={(e) => {
+                      setVoucherCode(e.target.value.toUpperCase());
+                      if (voucherInputError) setVoucherInputError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleApplyVoucher();
+                      }
+                    }}
+                    placeholder="VD: WELCOME10"
+                    className="form-control min-w-0 flex-1 uppercase"
+                  />
+                  {appliedVoucherCode ? (
+                    <button
+                      type="button"
+                      onClick={handleClearVoucher}
+                      className="inline-flex min-h-[42px] shrink-0 items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      Gỡ
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleApplyVoucher}
+                      disabled={quoteLoading || nights <= 0}
+                      className="min-h-[42px] shrink-0 rounded-xl bg-[#0194F3] px-4 text-xs font-bold text-white transition hover:bg-[#007CE8] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Áp dụng
+                    </button>
+                  )}
+                </div>
+                {voucherInputError && (
+                  <p role="alert" className="mt-1 text-xs font-medium text-rose-600">
+                    {voucherInputError}
+                  </p>
+                )}
+                {appliedVoucherCode && quote?.voucher_error && (
+                  <p role="alert" className="mt-1 text-xs font-medium text-rose-600">
+                    {quote.voucher_error}
+                  </p>
+                )}
+                {appliedVoucher && !quote?.voucher_error && (
+                  <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                    <Tag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    Đã áp dụng mã {appliedVoucher.code}
+                    {appliedVoucher.description ? ` — ${appliedVoucher.description}` : ''}
+                  </p>
+                )}
+              </div>
+
               {/* Price Calculation Summary */}
               <div className="rounded-xl border border-[#E5E7EB] bg-[#F7F9FA] p-4">
                 <div className="flex items-center justify-between text-sm text-[#687176]">
                   <span className="tabular-nums">
-                    {formatCurrencyVnd(room.base_price)} × {nights} đêm
+                    Giá gốc ({formatCurrencyVnd(room.base_price)} × {nights} đêm)
                   </span>
                   <span className="tabular-nums font-semibold text-[#03121A]">
-                    {formatCurrencyVnd(totalPrice)}
+                    {formatCurrencyVnd(baseSubtotal)}
                   </span>
                 </div>
+
+                {appliedRules.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {appliedRules.map((rule) => (
+                      <span
+                        key={rule.id}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                      >
+                        {rule.name}
+                        {rule.adjustment_type === 'percent'
+                          ? ` (${rule.adjustment_value >= 0 ? '+' : ''}${rule.adjustment_value}%)`
+                          : ''}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {dynamicAdjustment !== 0 && (
+                  <div className="mt-2 flex items-center justify-between text-sm">
+                    <span className="text-[#687176]">
+                      {dynamicAdjustment > 0 ? 'Phụ thu cao điểm / cuối tuần' : 'Ưu đãi theo ngày'}
+                    </span>
+                    <span
+                      className={`tabular-nums font-semibold ${
+                        dynamicAdjustment > 0 ? 'text-amber-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {dynamicAdjustment > 0 ? '+' : ''}
+                      {formatCurrencyVnd(dynamicAdjustment)}
+                    </span>
+                  </div>
+                )}
+
+                {discountAmount > 0 && (
+                  <div className="mt-2 flex items-center justify-between text-sm">
+                    <span className="text-emerald-700">
+                      Giảm giá{appliedVoucher?.code ? ` (${appliedVoucher.code})` : ''}
+                    </span>
+                    <span className="tabular-nums font-bold text-emerald-700">
+                      -{formatCurrencyVnd(discountAmount)}
+                    </span>
+                  </div>
+                )}
+
+                {quoteError && (
+                  <p role="alert" className="mt-2 text-xs font-medium text-amber-700">
+                    {quoteError}
+                  </p>
+                )}
+
                 <div className="mt-3 flex items-center justify-between border-t border-[#E5E7EB] pt-3">
-                  <span className="text-sm font-bold text-[#03121A]">Tổng cộng</span>
+                  <span className="inline-flex items-center gap-2 text-sm font-bold text-[#03121A]">
+                    Tổng cộng
+                    {quoteLoading && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0194F3]" aria-hidden="true" />
+                    )}
+                  </span>
                   <span className="tabular-nums text-xl font-extrabold text-[#FF5E1F]">
                     {formatCurrencyVnd(totalPrice)}
                   </span>

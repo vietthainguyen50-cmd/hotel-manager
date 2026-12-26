@@ -6,9 +6,11 @@ import {
   KeyRound,
   MessageSquareText,
   Printer,
+  QrCode,
   Receipt,
   Search,
   Sparkles,
+  Tag,
   UserPlus,
   UserX,
   Wallet,
@@ -40,6 +42,8 @@ export default function BookingsTab({
   onOpenInvoice,
   onRequestNoShow,
   onRequestCancel,
+  simulatorEnabled = false,
+  onSimulateWebhook,
 }) {
   const bookingsTableTitleId = useId();
 
@@ -312,6 +316,17 @@ export default function BookingsTab({
                         <p className="font-bold text-[#FF5E1F]">
                           {formatCurrencyVnd(b.total_price)}
                         </p>
+                        {(b.voucher_code || Number(b.discount_amount || 0) > 0) && (
+                          <p className="mt-0.5 inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                            <Tag className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span>
+                              Mã: {b.voucher_code || 'Giảm giá'}
+                              {Number(b.discount_amount || 0) > 0
+                                ? ` (-${formatCurrencyVnd(b.discount_amount)})`
+                                : ''}
+                            </span>
+                          </p>
+                        )}
                         {Number(b.charges_total || 0) > 0 && (
                           <p className="text-[11px] font-medium text-[#687176]">
                             +{formatCurrencyVnd(b.charges_total)} phụ thu
@@ -436,6 +451,28 @@ export default function BookingsTab({
                               </button>
                             );
                           })()}
+
+                        {simulatorEnabled &&
+                          onSimulateWebhook &&
+                          b.payment_method === 'transfer' &&
+                          b.payment_status !== 'paid' &&
+                          ['pending', 'confirmed', 'checked_in'].includes(
+                            b.status
+                          ) && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              title="Giả lập webhook xác nhận thanh toán chuyển khoản VietQR"
+                              onClick={() => onSimulateWebhook(b)}
+                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
+                            >
+                              <QrCode
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              <span>Xác nhận QR</span>
+                            </button>
+                          )}
 
                         {['pending', 'confirmed', 'checked_in'].includes(
                           b.status

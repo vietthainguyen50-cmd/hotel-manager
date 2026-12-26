@@ -15,10 +15,56 @@ const SCHEMA_PATH = path.resolve(__dirname, '../../database/schema.sql');
 let dbInstance = null;
 let txQueue = Promise.resolve();
 
+async function addColumnIfMissing(db, tableName, columnName, columnDef) {
+  const tableExists = await db.get(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+    [tableName]
+  );
+  if (!tableExists) {
+    return;
+  }
+  const cols = await db.all(`PRAGMA table_info(${tableName});`);
+  if (!cols.some((col) => col.name === columnName)) {
+    await db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDef};`);
+  }
+}
+
+/**
+ * Bo sung cac cot Phase 2 vao bang cu truoc khi chay schema.sql
+ * de cac cau lenh CREATE INDEX tham chieu cot moi khong bi loi tren hotel.db cu.
+ */
+async function ensureLegacyColumnsBeforeSchema(db) {
+  await addColumnIfMissing(
+    db,
+    'rooms',
+    'housekeeping_status',
+    "TEXT NOT NULL DEFAULT 'clean'"
+  );
+  await addColumnIfMissing(
+    db,
+    'room_types',
+    'gallery_images',
+    "TEXT NOT NULL DEFAULT '[]'"
+  );
+  await addColumnIfMissing(db, 'bookings', 'voucher_id', 'INTEGER');
+  await addColumnIfMissing(db, 'bookings', 'voucher_code', 'TEXT');
+  await addColumnIfMissing(
+    db,
+    'bookings',
+    'discount_amount',
+    'REAL NOT NULL DEFAULT 0'
+  );
+  await addColumnIfMissing(db, 'bookings', 'room_subtotal', 'REAL');
+  await addColumnIfMissing(db, 'payment_transactions', 'external_ref', 'TEXT');
+  await addColumnIfMissing(db, 'vouchers', 'max_uses_per_user', 'INTEGER');
+}
+
 /**
  * Nang cap schema mot cach idempotent cho file SQLite cu (bao toan toan bo du lieu va ID).
  */
 async function migrateSchemaIfNeeded(db) {
+  await ensureLegacyColumnsBeforeSchema(db);
+
   // 1. Tu dong bo sung cot avatar_url neu file hotel.db cu chua co
   const userCols = await db.all('PRAGMA table_info(users);');
   if (!userCols.some((col) => col.name === 'avatar_url')) {
@@ -44,6 +90,14 @@ async function migrateSchemaIfNeeded(db) {
     const bookingSourceExpr = bookingColNames.has('booking_source')
       ? "COALESCE(booking_source, 'online')"
       : "'online'";
+    const voucherIdExpr = bookingColNames.has('voucher_id') ? 'voucher_id' : 'NULL';
+    const voucherCodeExpr = bookingColNames.has('voucher_code') ? 'voucher_code' : 'NULL';
+    const discountAmountExpr = bookingColNames.has('discount_amount')
+      ? 'COALESCE(discount_amount, 0)'
+      : '0';
+    const roomSubtotalExpr = bookingColNames.has('room_subtotal')
+      ? 'room_subtotal'
+      : 'NULL';
 
     await db.exec('PRAGMA foreign_keys = OFF;');
     try {
@@ -62,6 +116,10 @@ async function migrateSchemaIfNeeded(db) {
             guest_id_number TEXT,
             guest_note TEXT,
             booking_source TEXT NOT NULL DEFAULT 'online' CHECK(booking_source IN ('online', 'walk_in')),
+            voucher_id INTEGER REFERENCES vouchers(id) ON DELETE SET NULL,
+            voucher_code TEXT,
+            discount_amount REAL NOT NULL DEFAULT 0 CHECK(discount_amount >= 0),
+            room_subtotal REAL,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE ON UPDATE CASCADE,
             FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE RESTRICT ON UPDATE CASCADE
@@ -69,15 +127,22 @@ async function migrateSchemaIfNeeded(db) {
 
           INSERT INTO bookings_new (
             id, user_id, room_id, check_in, check_out, guests_count, total_price,
-            status, guest_id_number, guest_note, booking_source, created_at
+            status, guest_id_number, guest_note, booking_source,
+            voucher_id, voucher_code, discount_amount, room_subtotal, created_at
           )
           SELECT
             id, user_id, room_id, check_in, check_out, guests_count, total_price,
-            status, ${guestIdExpr}, ${guestNoteExpr}, ${bookingSourceExpr}, created_at
+            status, ${guestIdExpr}, ${guestNoteExpr}, ${bookingSourceExpr},
+            ${voucherIdExpr}, ${voucherCodeExpr}, ${discountAmountExpr}, ${roomSubtotalExpr}, created_at
           FROM bookings;
 
           DROP TABLE bookings;
           ALTER TABLE bookings_new RENAME TO bookings;
+
+          CREATE INDEX IF NOT EXISTS idx_bookings_room_dates ON bookings(room_id, status, check_in, check_out);
+          CREATE INDEX IF NOT EXISTS idx_bookings_user_id ON bookings(user_id);
+          CREATE INDEX IF NOT EXISTS idx_bookings_status ON bookings(status);
+          CREATE INDEX IF NOT EXISTS idx_bookings_created_at ON bookings(created_at DESC);
         `);
         await db.exec('COMMIT;');
       } catch (err) {
@@ -170,6 +235,15 @@ async function migrateSchemaIfNeeded(db) {
         SELECT 1 FROM payment_transactions pt WHERE pt.booking_id = p.booking_id
       )
   `);
+
+  // 5. Backfill room_subtotal cho cac don cu (tru tong booking_charges neu co)
+  await db.run(`
+    UPDATE bookings
+    SET room_subtotal = MAX(0, total_price - COALESCE((
+      SELECT SUM(amount) FROM booking_charges WHERE booking_id = bookings.id
+    ), 0))
+    WHERE room_subtotal IS NULL
+  `);
 }
 
 /**
@@ -191,6 +265,8 @@ async function getDb() {
 
   await db.exec('PRAGMA foreign_keys = ON;');
   await db.exec('PRAGMA busy_timeout = 5000;');
+
+  await ensureLegacyColumnsBeforeSchema(db);
 
   const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
   await db.exec(schemaSql);

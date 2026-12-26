@@ -10,6 +10,8 @@ import {
   MessageSquareText,
   Printer,
   QrCode,
+  Star,
+  Ticket,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -21,6 +23,7 @@ import {
 } from '../components/StatusBadge';
 import { getPaymentMethodLabel } from '../utils/paymentLabels';
 import ConfirmDialog from '../components/ConfirmDialog';
+import ReviewDialog from '../components/ReviewDialog';
 import VietQRModal from '../components/VietQRModal';
 import InvoiceModal from '../components/InvoiceModal';
 import { DEFAULT_ROOM_IMAGE, getImageUrl } from '../utils/image';
@@ -54,6 +57,7 @@ export default function MyBookings() {
   const [cancelling, setCancelling] = useState(false);
   const [qrBooking, setQrBooking] = useState(null);
   const [invoiceBooking, setInvoiceBooking] = useState(null);
+  const [reviewTarget, setReviewTarget] = useState(null);
 
   const loadBookings = useCallback(async () => {
     setLoading(true);
@@ -321,6 +325,17 @@ export default function MyBookings() {
                             Gồm {formatCurrencyVnd(b.charges_total)} dịch vụ/phụ thu
                           </p>
                         )}
+                        {(b.voucher_code || Number(b.discount_amount || 0) > 0) && (
+                          <div className="mt-1 flex sm:justify-end">
+                            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 tabular-nums">
+                              <Ticket className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              {b.voucher_code ? `Mã ${b.voucher_code}` : 'Giảm giá'}
+                              {Number(b.discount_amount || 0) > 0
+                                ? ` · -${formatCurrencyVnd(b.discount_amount)}`
+                                : ''}
+                            </span>
+                          </div>
+                        )}
                         {(b.payment_status === 'partial' || refundedAmount > 0) && (
                           <p className="mt-0.5 tabular-nums text-[11px] font-medium text-[#687176]">
                             Đã thanh toán {formatCurrencyVnd(paidAmount)} · Còn lại{' '}
@@ -373,6 +388,29 @@ export default function MyBookings() {
                           </button>
                         )}
 
+                        {b.status === 'completed' && !b.has_review && (
+                          <button
+                            type="button"
+                            onClick={() => setReviewTarget(b)}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-800 transition hover:bg-amber-100"
+                          >
+                            <Star className="h-4 w-4" aria-hidden="true" />
+                            <span>Đánh giá</span>
+                          </button>
+                        )}
+
+                        {b.status === 'completed' && b.has_review && b.review && (
+                          <span className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800">
+                            <Star
+                              className="h-3.5 w-3.5 fill-amber-400 text-amber-400"
+                              aria-hidden="true"
+                            />
+                            <span className="tabular-nums">
+                              Đã đánh giá {b.review.rating}/5
+                            </span>
+                          </span>
+                        )}
+
                         <button
                           type="button"
                           onClick={() => setInvoiceBooking(b)}
@@ -422,7 +460,16 @@ export default function MyBookings() {
         key={qrBooking?.id ?? 'qr-closed'}
         open={Boolean(qrBooking)}
         booking={qrBooking}
+        onPaid={() => loadBookings()}
         onClose={() => setQrBooking(null)}
+      />
+
+      <ReviewDialog
+        key={reviewTarget?.id ?? 'review-closed'}
+        open={Boolean(reviewTarget)}
+        booking={reviewTarget}
+        onSubmitted={() => loadBookings()}
+        onClose={() => setReviewTarget(null)}
       />
 
       <InvoiceModal

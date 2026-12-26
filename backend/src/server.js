@@ -12,6 +12,11 @@ const bookingRoutes = require('./routes/bookingRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const chatRoutes = require('./routes/chatRoutes');
+const reviewRoutes = require('./routes/reviewRoutes');
+const pricingRoutes = require('./routes/pricingRoutes');
+const webhookRoutes = require('./routes/webhookRoutes');
+const { authenticateToken, authorizeRoles } = require('./middlewares/authMiddleware');
+const { deleteReview } = require('./controllers/reviewController');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -56,9 +61,13 @@ app.use('/api/auth', authRoutes);
 app.use('/api/rooms', roomRoutes);
 app.use('/api/room-types', roomTypeRoutes);
 app.use('/api/bookings', bookingRoutes);
+app.delete('/api/admin/reviews/:id', authenticateToken, authorizeRoles('admin'), deleteReview);
 app.use('/api/admin', adminRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/reviews', reviewRoutes);
+app.use('/api/webhooks', webhookRoutes);
+app.use('/api', pricingRoutes);
 
 // 404 handler
 app.use((req, res) => {

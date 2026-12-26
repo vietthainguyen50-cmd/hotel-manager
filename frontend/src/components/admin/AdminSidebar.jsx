@@ -6,8 +6,10 @@ import {
   Building2,
   CalendarCheck,
   CalendarRange,
+  History,
   Layers,
   LayoutDashboard,
+  Tag,
   User,
   Users,
   X,
@@ -166,6 +168,23 @@ function SidebarContent({
           {isAdmin && (
             <button
               type="button"
+              aria-current={activeView === 'vouchers' ? 'page' : undefined}
+              onClick={() => {
+                onSelectView('vouchers');
+                onCloseMobile?.();
+              }}
+              className={navBtnClass(activeView === 'vouchers')}
+            >
+              <span className="flex items-center gap-2.5">
+                <Tag className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Khuyến mãi &amp; Giá</span>
+              </span>
+            </button>
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
               aria-current={activeView === 'users' ? 'page' : undefined}
               onClick={() => {
                 onSelectView('users');
@@ -179,6 +198,23 @@ function SidebarContent({
               </span>
               <span className={pillClass(activeView === 'users')}>
                 {usersCount}
+              </span>
+            </button>
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              aria-current={activeView === 'audit_logs' ? 'page' : undefined}
+              onClick={() => {
+                onSelectView('audit_logs');
+                onCloseMobile?.();
+              }}
+              className={navBtnClass(activeView === 'audit_logs')}
+            >
+              <span className="flex items-center gap-2.5">
+                <History className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Nhật ký hệ thống</span>
               </span>
             </button>
           )}

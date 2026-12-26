@@ -23,7 +23,9 @@ const OverviewTab = lazy(() => import('../components/admin/OverviewTab'));
 const BookingsTab = lazy(() => import('../components/admin/BookingsTab'));
 const RoomsTab = lazy(() => import('../components/admin/RoomsTab'));
 const RoomTypesTab = lazy(() => import('../components/admin/RoomTypesTab'));
+const VouchersPricingTab = lazy(() => import('../components/admin/VouchersPricingTab'));
 const UsersTab = lazy(() => import('../components/admin/UsersTab'));
+const AuditLogsTab = lazy(() => import('../components/admin/AuditLogsTab'));
 const RoomTimelineView = lazy(() => import('../components/RoomTimelineView'));
 
 function TabLoadingFallback() {
@@ -113,6 +115,7 @@ export default function AdminDashboard() {
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [actionBusyId, setActionBusyId] = useState(null);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
+  const [simulatorEnabled, setSimulatorEnabled] = useState(false);
 
   // Dialog states
   const [walkInOpen, setWalkInOpen] = useState(false);
@@ -122,6 +125,7 @@ export default function AdminDashboard() {
   const [confirmNoShowBooking, setConfirmNoShowBooking] = useState(null);
   const [confirmCancelBooking, setConfirmCancelBooking] = useState(null);
   const [confirmCheckInBooking, setConfirmCheckInBooking] = useState(null);
+  const [confirmDirtyCheckIn, setConfirmDirtyCheckIn] = useState(null);
   const [confirmCheckOutBooking, setConfirmCheckOutBooking] = useState(null);
   const [confirmMaintenanceRoom, setConfirmMaintenanceRoom] = useState(null);
   const [invoiceBooking, setInvoiceBooking] = useState(null);
@@ -238,6 +242,24 @@ export default function AdminDashboard() {
     };
   }, [isAdmin, applyDashboardPayload]);
 
+  // Fetch VietQR config once asynchronously on mount to know if webhook simulator is enabled
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.get('/payments/vietqr-config');
+        if (!cancelled) {
+          setSimulatorEnabled(Boolean(res.data?.simulator_enabled));
+        }
+      } catch {
+        // Keep simulator disabled if config endpoint is unavailable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     isOverlayOrBusyRef.current = Boolean(
       actionBusyId ||
@@ -249,6 +271,7 @@ export default function AdminDashboard() {
         userFormOpen ||
         confirmCancelBooking ||
         confirmCheckInBooking ||
+        confirmDirtyCheckIn ||
         confirmCheckOutBooking ||
         confirmMaintenanceRoom ||
         confirmDeleteRoom ||
@@ -268,6 +291,7 @@ export default function AdminDashboard() {
     userFormOpen,
     confirmCancelBooking,
     confirmCheckInBooking,
+    confirmDirtyCheckIn,
     confirmCheckOutBooking,
     confirmMaintenanceRoom,
     confirmDeleteRoom,
@@ -336,23 +360,62 @@ export default function AdminDashboard() {
 
   const todayIso = getTodayIso();
 
-  const handleUpdateBookingStatus = async (bookingId, nextStatus) => {
+  const handleUpdateBookingStatus = async (bookingId, nextStatus, extraOptions = {}) => {
     setActionBusyId(bookingId);
     setFeedback({ type: '', text: '' });
     try {
       const res = await api.patch(`/admin/bookings/${bookingId}/status`, {
         status: nextStatus,
+        ...extraOptions,
       });
       notify('success', res.data.message || 'Cập nhật trạng thái thành công.');
       setConfirmCancelBooking(null);
       setConfirmNoShowBooking(null);
       setConfirmCheckInBooking(null);
+      setConfirmDirtyCheckIn(null);
       setConfirmCheckOutBooking(null);
+      await loadDashboardData({ silent: true });
+    } catch (err) {
+      if (
+        nextStatus === 'checked_in' &&
+        err.response?.status === 409 &&
+        err.response?.data?.code === 'ROOM_NOT_CLEAN'
+      ) {
+        setConfirmCheckInBooking(null);
+        setConfirmDirtyCheckIn({
+          bookingId,
+          housekeepingStatus: err.response.data.housekeeping_status,
+          message:
+            err.response.data.message ||
+            'Phòng hiện chưa sạch (cần dọn/đang kiểm tra). Bạn có muốn bỏ qua cảnh báo để Check-in ngay?',
+        });
+        return;
+      }
+      notify(
+        'error',
+        err.response?.data?.message || 'Không thể cập nhật trạng thái đơn.'
+      );
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleSimulateWebhook = async (booking) => {
+    if (!booking) return;
+    setActionBusyId(booking.id);
+    setFeedback({ type: '', text: '' });
+    try {
+      const res = await api.post(`/admin/bookings/${booking.id}/simulate-webhook`);
+      notify(
+        'success',
+        res.data?.message ||
+          `Đã xác nhận thanh toán VietQR tự động cho đơn #${booking.id}.`
+      );
       await loadDashboardData({ silent: true });
     } catch (err) {
       notify(
         'error',
-        err.response?.data?.message || 'Không thể cập nhật trạng thái đơn.'
+        err.response?.data?.message || 'Không thể giả lập webhook thanh toán QR.'
       );
     } finally {
       setActionBusyId(null);
@@ -535,6 +598,28 @@ export default function AdminDashboard() {
       notify(
         'error',
         err.response?.data?.message || 'Không thể đổi trạng thái phòng.'
+      );
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleUpdateHousekeeping = async (roomId, nextStatus) => {
+    setActionBusyId(`hk-${roomId}`);
+    setFeedback({ type: '', text: '' });
+    try {
+      const res = await api.patch(`/admin/rooms/${roomId}/housekeeping`, {
+        housekeeping_status: nextStatus,
+      });
+      notify(
+        'success',
+        res.data?.message || 'Đã cập nhật trạng thái vệ sinh phòng.'
+      );
+      await loadDashboardData({ silent: true });
+    } catch (err) {
+      notify(
+        'error',
+        err.response?.data?.message || 'Không thể cập nhật trạng thái vệ sinh phòng.'
       );
     } finally {
       setActionBusyId(null);
@@ -849,6 +934,8 @@ export default function AdminDashboard() {
                 onOpenInvoice={setInvoiceBooking}
                 onRequestNoShow={setConfirmNoShowBooking}
                 onRequestCancel={setConfirmCancelBooking}
+                simulatorEnabled={simulatorEnabled}
+                onSimulateWebhook={handleSimulateWebhook}
               />
             )}
 
@@ -866,6 +953,7 @@ export default function AdminDashboard() {
                 onRequestCheckOut={requestCheckOut}
                 onRequestToggleMaintenance={requestToggleMaintenance}
                 onChangeRoomStatus={handleStaffRoomStatusChange}
+                onUpdateHousekeeping={handleUpdateHousekeeping}
                 onOpenCharges={setChargesBooking}
                 onOpenModify={handleOpenModifyBooking}
                 onOpenInvoice={setInvoiceBooking}
@@ -898,6 +986,10 @@ export default function AdminDashboard() {
               />
             )}
 
+            {currentView === 'vouchers' && isAdmin && (
+              <VouchersPricingTab roomTypes={roomTypes} />
+            )}
+
             {currentView === 'users' && isAdmin && (
               <UsersTab
                 users={users}
@@ -916,6 +1008,8 @@ export default function AdminDashboard() {
                 onUnlockUser={(u) => handleUpdateUserStatus(u, 1)}
               />
             )}
+
+            {currentView === 'audit_logs' && isAdmin && <AuditLogsTab />}
           </Suspense>
         </div>
       </div>
@@ -937,6 +1031,28 @@ export default function AdminDashboard() {
           handleUpdateBookingStatus(confirmCheckInBooking.booking.id, 'checked_in')
         }
         onClose={() => setConfirmCheckInBooking(null)}
+      />
+
+      {/* Confirm forced check-in when room is dirty / inspecting */}
+      <ConfirmDialog
+        open={Boolean(confirmDirtyCheckIn)}
+        title="Cảnh báo: Phòng chưa sẵn sàng vệ sinh"
+        message={confirmDirtyCheckIn?.message || ''}
+        confirmLabel="Vẫn Check-in (bỏ qua cảnh báo)"
+        cancelLabel="Hủy để dọn phòng"
+        danger
+        busy={Boolean(
+          confirmDirtyCheckIn && actionBusyId === confirmDirtyCheckIn.bookingId
+        )}
+        onConfirm={() =>
+          confirmDirtyCheckIn &&
+          handleUpdateBookingStatus(
+            confirmDirtyCheckIn.bookingId,
+            'checked_in',
+            { force_dirty_checkin: true }
+          )
+        }
+        onClose={() => setConfirmDirtyCheckIn(null)}
       />
 
       {/* Confirm check-out dialog */}

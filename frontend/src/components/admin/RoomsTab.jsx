@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -14,10 +14,12 @@ import {
 } from 'lucide-react';
 import {
   BookingStatusBadge,
+  HousekeepingStatusBadge,
   PaymentStatusBadge,
   RoomStatusBadge,
 } from '../StatusBadge';
 import { formatCurrencyVnd, formatDateVi } from '../../utils/dateUtils';
+import { HOUSEKEEPING_FILTERS } from './adminConstants';
 
 export default function RoomsTab({
   isAdmin,
@@ -32,11 +34,29 @@ export default function RoomsTab({
   onRequestCheckOut,
   onRequestToggleMaintenance,
   onChangeRoomStatus,
+  onUpdateHousekeeping,
   onOpenCharges,
   onOpenModify,
   onOpenInvoice,
 }) {
   const roomsTableTitleId = useId();
+  const [housekeepingFilter, setHousekeepingFilter] = useState('all');
+
+  const housekeepingCounts = {
+    all: rooms.length,
+    clean: rooms.filter((r) => (r.housekeeping_status || 'clean') === 'clean')
+      .length,
+    dirty: rooms.filter((r) => r.housekeeping_status === 'dirty').length,
+    inspecting: rooms.filter((r) => r.housekeeping_status === 'inspecting')
+      .length,
+  };
+
+  const visibleRooms =
+    housekeepingFilter === 'all'
+      ? rooms
+      : rooms.filter(
+          (r) => (r.housekeeping_status || 'clean') === housekeepingFilter
+        );
 
   return (
     <section className="mt-6" aria-labelledby={roomsTableTitleId}>
@@ -63,6 +83,44 @@ export default function RoomsTab({
         )}
       </div>
 
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {HOUSEKEEPING_FILTERS.map((f) => {
+          const active = housekeepingFilter === f.key;
+          const count = housekeepingCounts[f.key] ?? 0;
+          const isDirtyPill = f.key === 'dirty';
+          return (
+            <button
+              key={f.key}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setHousekeepingFilter(f.key)}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                active
+                  ? isDirtyPill
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-[#0194F3] text-white'
+                  : isDirtyPill && count > 0
+                    ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                    : 'border border-[#E5E7EB] bg-white text-[#03121A] hover:bg-[#ECF8FF] hover:text-[#007CE8]'
+              }`}
+            >
+              <span>{f.label}</span>
+              <span
+                className={`tabular-nums rounded-full px-1.5 py-0.5 text-[11px] leading-none font-bold ${
+                  active
+                    ? 'bg-white/20 text-white'
+                    : isDirtyPill && count > 0
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-[#F7F9FA] text-[#03121A]'
+                }`}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       <div
         tabIndex={0}
         role="region"
@@ -81,14 +139,24 @@ export default function RoomsTab({
               <th scope="col">Sức chứa</th>
               <th scope="col">Giá / đêm</th>
               <th scope="col">Trạng thái</th>
+              <th scope="col">Buồng phòng</th>
               <th scope="col">Khách / Đơn liên kết</th>
               <th scope="col">Thao tác</th>
             </tr>
           </thead>
           <tbody>
-            {rooms.map((room) => {
-              const roomBusy = actionBusyId === `room-${room.id}`;
-              const activeBooking = room.active_booking;
+            {visibleRooms.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="py-10 text-center text-[#687176]">
+                  Không có phòng nào phù hợp với bộ lọc vệ sinh đã chọn.
+                </td>
+              </tr>
+            ) : (
+              visibleRooms.map((room) => {
+                const roomBusy = actionBusyId === `room-${room.id}`;
+                const hkBusy = actionBusyId === `hk-${room.id}`;
+                const hkStatus = room.housekeeping_status || 'clean';
+                const activeBooking = room.active_booking;
               const fullActiveBooking = activeBooking
                 ? bookings.find((b) => b.id === activeBooking.id) ||
                   activeBooking
@@ -122,6 +190,26 @@ export default function RoomsTab({
                   </td>
                   <td data-label="Trạng thái">
                     <RoomStatusBadge status={room.status} />
+                  </td>
+                  <td data-label="Buồng phòng">
+                    <div className="flex flex-col items-end gap-1.5 sm:items-start">
+                      <HousekeepingStatusBadge status={hkStatus} />
+                      {onUpdateHousekeeping && (
+                        <select
+                          aria-label={`Trạng thái vệ sinh Phòng ${room.room_number}`}
+                          value={hkStatus}
+                          disabled={hkBusy || roomBusy}
+                          onChange={(e) =>
+                            onUpdateHousekeeping(room.id, e.target.value)
+                          }
+                          className="rounded-lg border border-[#E5E7EB] bg-white px-2 py-1 text-[11px] font-medium text-[#03121A] transition hover:border-[#0194F3]/50 focus:border-[#0194F3] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <option value="clean">Sạch sẽ</option>
+                          <option value="dirty">Cần dọn</option>
+                          <option value="inspecting">Đang kiểm tra</option>
+                        </select>
+                      )}
+                    </div>
                   </td>
                   <td data-label="Khách / Đơn liên kết">
                     {activeBooking ? (
@@ -321,7 +409,8 @@ export default function RoomsTab({
                   </td>
                 </tr>
               );
-            })}
+              })
+            )}
           </tbody>
         </table>
       </div>

@@ -18,6 +18,7 @@ const {
 const {
   listAllRooms,
   updateRoomStatus,
+  updateRoomHousekeeping,
   createRoom,
   updateRoom,
   deleteRoom,
@@ -28,6 +29,18 @@ const {
   updateUserRole,
   updateUserStatus,
 } = require('./admin/userController');
+const { listAuditLogs } = require('./admin/auditController');
+const {
+  listVouchers,
+  createVoucher,
+  updateVoucher,
+  deleteVoucher,
+  listPricingRules,
+  createPricingRule,
+  updatePricingRule,
+  deletePricingRule,
+} = require('./admin/pricingController');
+const { simulateBookingWebhook } = require('./webhookController');
 
 module.exports = {
   getStats,
@@ -44,6 +57,7 @@ module.exports = {
   deleteBookingCharge,
   listAllRooms,
   updateRoomStatus,
+  updateRoomHousekeeping,
   createRoom,
   updateRoom,
   deleteRoom,
@@ -51,4 +65,14 @@ module.exports = {
   createUser,
   updateUserRole,
   updateUserStatus,
+  listAuditLogs,
+  listVouchers,
+  createVoucher,
+  updateVoucher,
+  deleteVoucher,
+  listPricingRules,
+  createPricingRule,
+  updatePricingRule,
+  deletePricingRule,
+  simulateBookingWebhook,
 };

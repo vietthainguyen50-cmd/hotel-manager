@@ -21,7 +21,7 @@ const ALLOWED_MIME_EXT = {
 
 const ALLOWED_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
 
-function createImageUploader(uploadDir, buildFilename) {
+function createImageUploader(uploadDir, buildFilename, maxFiles = 1) {
   const storage = multer.diskStorage({
     destination: (req, file, cb) => {
       fs.mkdirSync(uploadDir, { recursive: true });
@@ -35,7 +35,7 @@ function createImageUploader(uploadDir, buildFilename) {
 
   return multer({
     storage,
-    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    limits: { fileSize: 5 * 1024 * 1024, files: maxFiles },
     fileFilter: (req, file, cb) => {
       const ext = path.extname(file.originalname || '').toLowerCase();
       if (Object.hasOwn(ALLOWED_MIME_EXT, file.mimetype) && ALLOWED_EXTENSIONS.has(ext)) {
@@ -45,6 +45,30 @@ function createImageUploader(uploadDir, buildFilename) {
       }
     },
   });
+}
+
+function handleMultipleImagesUpload(uploader, fieldName = 'images', maxCount = 6) {
+  const middleware = uploader.array(fieldName, maxCount);
+  return (req, res, next) => {
+    middleware(req, res, (err) => {
+      if (!err) return next();
+      if (err instanceof multer.MulterError) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          return res.status(400).json({
+            message: 'Dung lượng ảnh vượt quá giới hạn tối đa 5MB.',
+          });
+        }
+        if (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE') {
+          return res.status(400).json({
+            message: `Chỉ được tải lên tối đa ${maxCount} ảnh mỗi lần.`,
+          });
+        }
+      }
+      return res.status(400).json({
+        message: err.message || 'Không thể tải tệp ảnh lên.',
+      });
+    });
+  };
 }
 
 function handleSingleImageUpload(uploader) {
@@ -69,6 +93,12 @@ const roomTypeUpload = createImageUploader(
   (req, ext) => `room-type-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`
 );
 
+const roomTypeGalleryUpload = createImageUploader(
+  ROOM_TYPE_UPLOAD_DIR,
+  (req, ext) => `room-type-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`,
+  6
+);
+
 const avatarUpload = createImageUploader(
   AVATAR_UPLOAD_DIR,
   (req, ext) => `avatar-${req.user.id}-${Date.now()}${ext}`
@@ -88,6 +118,24 @@ router.post(
     }
     return res.status(201).json({
       image_url: `/uploads/room-types/${req.file.filename}`,
+    });
+  }
+);
+
+/**
+ * POST /api/upload/room-type-gallery (chi admin, toi da 6 anh)
+ */
+router.post(
+  '/room-type-gallery',
+  authenticateToken,
+  authorizeRoles('admin'),
+  handleMultipleImagesUpload(roomTypeGalleryUpload, 'images', 6),
+  (req, res) => {
+    if (!req.files || req.files.length === 0) {
+      return res.status(400).json({ message: 'Vui lòng chọn ít nhất một tệp ảnh để tải lên.' });
+    }
+    return res.status(201).json({
+      image_urls: req.files.map((file) => `/uploads/room-types/${file.filename}`),
     });
   }
 );

@@ -125,31 +125,40 @@ export default function Login() {
           </div>
 
           <div className="form-field">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <label
                 htmlFor="login-password"
                 className="text-sm font-semibold text-[#03121A]"
               >
                 Mật khẩu <span aria-hidden="true" className="text-rose-600">*</span>
               </label>
-              <button
-                type="button"
-                aria-pressed={showPassword}
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-[#0194F3] transition hover:bg-[#ECF8FF]"
-              >
-                {showPassword ? (
-                  <>
-                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Ẩn mật khẩu</span>
-                  </>
-                ) : (
-                  <>
-                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Hiện mật khẩu</span>
-                  </>
-                )}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-[#0194F3] transition hover:bg-[#ECF8FF]"
+                >
+                  {showPassword ? (
+                    <>
+                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Ẩn</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Hiện</span>
+                    </>
+                  )}
+                </button>
+                <span aria-hidden="true" className="text-[#E5E7EB]">|</span>
+                <Link
+                  to="/forgot-password"
+                  className="text-xs font-semibold text-[#0194F3] hover:underline"
+                >
+                  Quên mật khẩu?
+                </Link>
+              </div>
             </div>
             <input
               id="login-password"

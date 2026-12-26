@@ -1,6 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { ImageOff, Link2, Loader2, Trash2, Upload, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ImageOff,
+  Images,
+  Link2,
+  Loader2,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import api from '../services/api';
 import { getImageUrl } from '../utils/image';
 import { attachDialogLightDismissFallback } from '../utils/polyfills';
@@ -8,6 +18,8 @@ import { useFormAriaSync } from '../utils/formValidation';
 
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
+const MAX_GALLERY_BATCH = 6;
+const MAX_GALLERY_TOTAL = 12;
 
 export default function RoomTypeFormDialog({
   open,
@@ -20,6 +32,7 @@ export default function RoomTypeFormDialog({
   const dialogRef = useRef(null);
   const formRef = useRef(null);
   const fileInputRef = useRef(null);
+  const galleryInputRef = useRef(null);
   const titleId = useId();
 
   const initialImageUrl = editingRoomType?.image_url || '';
@@ -35,6 +48,12 @@ export default function RoomTypeFormDialog({
     /^https?:\/\//i.test(initialImageUrl) ? 'url' : 'upload'
   );
   const [uploading, setUploading] = useState(false);
+  const [galleryImages, setGalleryImages] = useState(() =>
+    Array.isArray(editingRoomType?.gallery_images)
+      ? editingRoomType.gallery_images.filter((url) => typeof url === 'string' && url.trim())
+      : []
+  );
+  const [galleryUploading, setGalleryUploading] = useState(false);
   const [previewError, setPreviewError] = useState(false);
   const [amenitiesText, setAmenitiesText] = useState(
     Array.isArray(editingRoomType?.amenities)
@@ -114,9 +133,87 @@ export default function RoomTypeFormDialog({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  const handleGalleryFilesChange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    const remainingSlots = MAX_GALLERY_TOTAL - galleryImages.length;
+    if (remainingSlots <= 0) {
+      toast.error(`Bộ sưu tập tối đa ${MAX_GALLERY_TOTAL} ảnh.`);
+      return;
+    }
+
+    if (files.length > MAX_GALLERY_BATCH) {
+      toast.error(`Mỗi lần chỉ được tải lên tối đa ${MAX_GALLERY_BATCH} ảnh.`);
+      return;
+    }
+
+    if (files.length > remainingSlots) {
+      toast.error(`Chỉ có thể thêm tối đa ${remainingSlots} ảnh nữa (tối đa ${MAX_GALLERY_TOTAL} ảnh).`);
+      return;
+    }
+
+    for (const file of files) {
+      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        toast.error(`Ảnh "${file.name}" không đúng định dạng JPG, PNG, WebP hoặc GIF.`);
+        return;
+      }
+      if (file.size > MAX_IMAGE_SIZE) {
+        toast.error(`Ảnh "${file.name}" vượt quá giới hạn 5MB.`);
+        return;
+      }
+    }
+
+    const formData = new FormData();
+    for (const file of files) {
+      formData.append('images', file);
+    }
+
+    setGalleryUploading(true);
+    try {
+      const res = await api.post('/upload/room-type-gallery', formData, {
+        headers: { 'Content-Type': undefined },
+      });
+      const uploadedUrls = Array.isArray(res.data?.image_urls) ? res.data.image_urls : [];
+      setGalleryImages((prev) => {
+        const merged = [...prev];
+        for (const url of uploadedUrls) {
+          if (url && !merged.includes(url) && merged.length < MAX_GALLERY_TOTAL) {
+            merged.push(url);
+          }
+        }
+        return merged;
+      });
+      toast.success(`Đã tải lên ${uploadedUrls.length} ảnh vào bộ sưu tập!`);
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.message || 'Không thể tải bộ sưu tập ảnh lên. Vui lòng thử lại.'
+      );
+    } finally {
+      setGalleryUploading(false);
+    }
+  };
+
+  const handleRemoveGalleryImage = (index) => {
+    setGalleryImages((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleMoveGalleryImage = (index, direction) => {
+    const targetIndex = index + direction;
+    setGalleryImages((prev) => {
+      if (targetIndex < 0 || targetIndex >= prev.length) return prev;
+      const next = [...prev];
+      const temp = next[index];
+      next[index] = next[targetIndex];
+      next[targetIndex] = temp;
+      return next;
+    });
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (uploading) return;
+    if (uploading || galleryUploading) return;
     if (!formRef.current?.reportValidity()) {
       const firstInvalid = formRef.current?.querySelector(':invalid');
       firstInvalid?.focus();
@@ -133,6 +230,7 @@ export default function RoomTypeFormDialog({
       base_price: Number(basePrice),
       capacity: Number(capacity),
       image_url: imageUrl.trim(),
+      gallery_images: galleryImages,
       amenities,
       description: description.trim(),
     });
@@ -369,6 +467,107 @@ export default function RoomTypeFormDialog({
           </div>
 
           <div className="form-field">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#03121A]">
+                <Images className="h-4 w-4 text-[#0194F3]" aria-hidden="true" />
+                Bộ sưu tập ảnh bổ sung ({galleryImages.length}/{MAX_GALLERY_TOTAL})
+              </span>
+              <span className="text-xs text-[#687176]">Tối đa 6 ảnh/lần, 5MB/ảnh</span>
+            </div>
+
+            <div className="mt-1.5">
+              <input
+                ref={galleryInputRef}
+                id="rt-gallery-files"
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                onChange={handleGalleryFilesChange}
+                disabled={galleryUploading || busy || galleryImages.length >= MAX_GALLERY_TOTAL}
+                className="sr-only"
+              />
+              <label
+                htmlFor="rt-gallery-files"
+                className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-3.5 text-center text-sm transition ${
+                  galleryUploading || galleryImages.length >= MAX_GALLERY_TOTAL
+                    ? 'cursor-not-allowed border-[#E5E7EB] bg-[#F7F9FA] text-[#687176]'
+                    : 'border-[#E5E7EB] bg-[#F7F9FA] font-semibold text-[#03121A] hover:border-[#0194F3] hover:bg-[#ECF8FF]/40'
+                }`}
+              >
+                {galleryUploading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin text-[#0194F3]" aria-hidden="true" />
+                    <span className="text-[#0194F3]">Đang tải bộ sưu tập ảnh...</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="h-4 w-4 text-[#0194F3]" aria-hidden="true" />
+                    <span>
+                      {galleryImages.length >= MAX_GALLERY_TOTAL
+                        ? 'Đã đạt giới hạn 12 ảnh bộ sưu tập'
+                        : 'Chọn nhiều ảnh để thêm vào bộ sưu tập'}
+                    </span>
+                  </>
+                )}
+              </label>
+            </div>
+
+            {galleryImages.length > 0 && (
+              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {galleryImages.map((url, idx) => (
+                  <div
+                    key={`${url}-${idx}`}
+                    className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white"
+                  >
+                    <div className="relative aspect-[4/3] w-full bg-[#ECF8FF]">
+                      <img
+                        src={getImageUrl(url)}
+                        alt={`Ảnh bộ sưu tập ${idx + 1}`}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="absolute top-1.5 left-1.5 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                        #{idx + 1}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1 border-t border-[#E5E7EB] px-1.5 py-1.5">
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMoveGalleryImage(idx, -1)}
+                          aria-label={`Di chuyển ảnh ${idx + 1} sang trái`}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[#03121A] transition hover:bg-[#ECF8FF] hover:text-[#0194F3] disabled:opacity-30 disabled:hover:bg-transparent"
+                        >
+                          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === galleryImages.length - 1}
+                          onClick={() => handleMoveGalleryImage(idx, 1)}
+                          aria-label={`Di chuyển ảnh ${idx + 1} sang phải`}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-[#03121A] transition hover:bg-[#ECF8FF] hover:text-[#0194F3] disabled:opacity-30 disabled:hover:bg-transparent"
+                        >
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveGalleryImage(idx)}
+                        aria-label={`Xóa ảnh ${idx + 1}`}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-rose-600 transition hover:bg-rose-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Xóa</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="form-field">
             <label htmlFor="rt-amenities" className="text-sm font-semibold text-[#03121A]">
               Tiện nghi nổi bật
             </label>
@@ -410,12 +609,12 @@ export default function RoomTypeFormDialog({
             </button>
             <button
               type="submit"
-              disabled={busy || uploading}
+              disabled={busy || uploading || galleryUploading}
               className="min-h-[42px] rounded-xl bg-[#0194F3] px-5 py-2 text-sm font-semibold text-white transition hover:bg-[#007CE8] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {busy
                 ? 'Đang lưu...'
-                : uploading
+                : uploading || galleryUploading
                   ? 'Đang tải ảnh...'
                   : editingRoomType
                     ? 'Lưu thay đổi'

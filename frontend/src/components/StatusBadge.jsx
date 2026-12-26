@@ -1,6 +1,7 @@
 import {
   BadgeCheck,
   Ban,
+  Brush,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -8,6 +9,7 @@ import {
   KeyRound,
   Lock,
   RotateCcw,
+  SearchCheck,
   ShieldCheck,
   Sparkles,
   User,
@@ -181,6 +183,42 @@ export function UserAccountStatusBadge({ isActive }) {
     >
       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <span>{active ? 'Hoạt động' : 'Đã khóa'}</span>
+    </span>
+  );
+}
+
+const HOUSEKEEPING_STATUS_MAP = {
+  clean: {
+    label: 'Sạch sẽ',
+    classes: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    Icon: Sparkles,
+  },
+  dirty: {
+    label: 'Cần dọn',
+    classes: 'bg-rose-100 text-rose-800 border-rose-200',
+    Icon: Brush,
+  },
+  inspecting: {
+    label: 'Đang kiểm tra',
+    classes: 'bg-sky-100 text-sky-800 border-sky-200',
+    Icon: SearchCheck,
+  },
+};
+
+export function HousekeepingStatusBadge({ status }) {
+  const key = status || 'clean';
+  const cfg = HOUSEKEEPING_STATUS_MAP[key] || {
+    label: key,
+    classes: 'bg-slate-100 text-slate-700 border-slate-200',
+    Icon: Clock,
+  };
+  const Icon = cfg.Icon;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${cfg.classes}`}
+    >
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{cfg.label}</span>
     </span>
   );
 }

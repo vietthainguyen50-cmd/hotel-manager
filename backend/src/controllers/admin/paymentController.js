@@ -1,4 +1,5 @@
 const { getDb, withTransaction } = require('../../config/db');
+const { logAudit } = require('../../utils/auditLogger');
 const {
   VALID_PAYMENT_METHODS,
   VALID_PAYMENT_TX_TYPES,
@@ -138,7 +139,22 @@ async function recordBookingPayment(req, res, next) {
         await db.run('UPDATE payments SET method = ? WHERE booking_id = ?', [method, bookingId]);
       }
 
-      await syncBookingPaymentSummary(db, bookingId);
+      const summary = await syncBookingPaymentSummary(db, bookingId);
+
+      await logAudit(db, req.user, {
+        action: 'payment.record',
+        entityType: 'booking',
+        entityId: bookingId,
+        summary: `Ghi nhận ${type} ${Math.round(amount).toLocaleString('vi-VN')}đ cho đơn #${bookingId} (${method})`,
+        metadata: {
+          tx_id: insertResult.lastID,
+          type,
+          amount,
+          method,
+          note: note || null,
+          payment_status: summary ? summary.status : null,
+        },
+      });
 
       const transaction = await db.get(
         `SELECT pt.*, u.full_name AS created_by_name
@@ -241,6 +257,14 @@ async function updateBookingPayment(req, res, next) {
           [bookingId]
         );
       }
+
+      await logAudit(db, req.user, {
+        action: 'payment.update',
+        entityType: 'booking',
+        entityId: bookingId,
+        summary: `Cập nhật thanh toán đơn #${bookingId} → ${nextPaymentStatus}`,
+        metadata: { status: nextPaymentStatus },
+      });
 
       return getBookingDetailWithCharges(db, bookingId);
     });

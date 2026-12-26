@@ -313,12 +313,63 @@ async function seed() {
     console.log('Da co du lieu don dat phong, bo qua buoc chen don mau.');
   }
 
+  // 5. Tao ma giam gia mau & quy tac gia cuoi tuan (idempotent)
+  await db.run(
+    `INSERT OR IGNORE INTO vouchers (
+      code, description, discount_type, discount_value,
+      min_order_amount, max_discount_amount, max_uses, max_uses_per_user, used_count, is_active
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)`,
+    [
+      'WELCOME10',
+      'Giảm 10% cho đơn đặt phòng (tối đa 300.000đ)',
+      'percent',
+      10,
+      0,
+      300000,
+      100,
+      1,
+    ]
+  );
+
+  await db.run(
+    `INSERT OR IGNORE INTO vouchers (
+      code, description, discount_type, discount_value,
+      min_order_amount, max_discount_amount, max_uses, max_uses_per_user, used_count, is_active
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1)`,
+    [
+      'AURORA200K',
+      'Giảm trực tiếp 200.000đ cho đơn từ 1.500.000đ',
+      'fixed',
+      200000,
+      1500000,
+      null,
+      50,
+      null,
+    ]
+  );
+
+  const weekendRuleName = 'Phụ thu cuối tuần (Thứ 6 - Thứ 7)';
+  const existingWeekendRule = await db.get(
+    "SELECT id FROM pricing_rules WHERE name = ? AND rule_type = 'weekend'",
+    [weekendRuleName]
+  );
+  if (!existingWeekendRule) {
+    await db.run(
+      `INSERT INTO pricing_rules (
+        name, room_type_id, rule_type, adjustment_type, adjustment_value, is_active
+      ) VALUES (?, NULL, 'weekend', 'percent', 15, 1)`,
+      [weekendRuleName]
+    );
+  }
+
   const summary = {
     users: (await db.get('SELECT COUNT(*) AS c FROM users')).c,
     room_types: (await db.get('SELECT COUNT(*) AS c FROM room_types')).c,
     rooms: (await db.get('SELECT COUNT(*) AS c FROM rooms')).c,
     bookings: (await db.get('SELECT COUNT(*) AS c FROM bookings')).c,
     payments: (await db.get('SELECT COUNT(*) AS c FROM payments')).c,
+    vouchers: (await db.get('SELECT COUNT(*) AS c FROM vouchers')).c,
+    pricing_rules: (await db.get('SELECT COUNT(*) AS c FROM pricing_rules')).c,
   };
   console.log('Hoan tat seed! Tong quan bang:', summary);
 }

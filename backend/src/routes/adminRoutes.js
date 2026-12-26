@@ -14,6 +14,7 @@ const {
   modifyBooking,
   listAllRooms,
   updateRoomStatus,
+  updateRoomHousekeeping,
   createRoom,
   updateRoom,
   deleteRoom,
@@ -21,6 +22,16 @@ const {
   createUser,
   updateUserRole,
   updateUserStatus,
+  listAuditLogs,
+  listVouchers,
+  createVoucher,
+  updateVoucher,
+  deleteVoucher,
+  listPricingRules,
+  createPricingRule,
+  updatePricingRule,
+  deletePricingRule,
+  simulateBookingWebhook,
 } = require('../controllers/adminController');
 const {
   createRoomType,
@@ -46,9 +57,11 @@ router.get('/bookings/:id/charges', authorizeRoles('admin', 'staff'), listBookin
 router.post('/bookings/:id/charges', authorizeRoles('admin', 'staff'), addBookingCharge);
 router.delete('/bookings/:id/charges/:chargeId', authorizeRoles('admin', 'staff'), deleteBookingCharge);
 router.patch('/bookings/:id/modify', authorizeRoles('admin', 'staff'), modifyBooking);
+router.post('/bookings/:id/simulate-webhook', authorizeRoles('admin', 'staff'), simulateBookingWebhook);
 
 router.get('/rooms', authorizeRoles('admin', 'staff'), listAllRooms);
 router.patch('/rooms/:id/status', authorizeRoles('admin', 'staff'), updateRoomStatus);
+router.patch('/rooms/:id/housekeeping', authorizeRoles('admin', 'staff'), updateRoomHousekeeping);
 
 // Them / Sua / Xoa Phong & Loai phong (chi admin)
 router.post('/rooms', authorizeRoles('admin'), createRoom);
@@ -64,5 +77,19 @@ router.get('/users', authorizeRoles('admin'), listUsers);
 router.post('/users', authorizeRoles('admin'), createUser);
 router.patch('/users/:id/role', authorizeRoles('admin'), updateUserRole);
 router.patch('/users/:id/status', authorizeRoles('admin'), updateUserStatus);
+
+// Nhat ky he thong (chi admin)
+router.get('/audit-logs', authorizeRoles('admin'), listAuditLogs);
+
+// Quan ly ma giam gia & quy tac gia dong (chi admin)
+router.get('/vouchers', authorizeRoles('admin'), listVouchers);
+router.post('/vouchers', authorizeRoles('admin'), createVoucher);
+router.put('/vouchers/:id', authorizeRoles('admin'), updateVoucher);
+router.delete('/vouchers/:id', authorizeRoles('admin'), deleteVoucher);
+
+router.get('/pricing-rules', authorizeRoles('admin'), listPricingRules);
+router.post('/pricing-rules', authorizeRoles('admin'), createPricingRule);
+router.put('/pricing-rules/:id', authorizeRoles('admin'), updatePricingRule);
+router.delete('/pricing-rules/:id', authorizeRoles('admin'), deletePricingRule);
 
 module.exports = router;

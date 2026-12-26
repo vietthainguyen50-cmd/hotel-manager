@@ -4,10 +4,19 @@ export const ADMIN_TABS = [
   'rooms',
   'timeline',
   'room_types',
+  'vouchers',
   'users',
+  'audit_logs',
 ];
 
 export const STAFF_TABS = ['bookings', 'rooms', 'timeline'];
+
+export const HOUSEKEEPING_FILTERS = [
+  { key: 'all', label: 'Tất cả' },
+  { key: 'clean', label: 'Sạch sẽ' },
+  { key: 'dirty', label: 'Cần dọn' },
+  { key: 'inspecting', label: 'Đang kiểm tra' },
+];
 
 export const BOOKING_FILTERS = [
   { key: 'all', label: 'Tất cả' },

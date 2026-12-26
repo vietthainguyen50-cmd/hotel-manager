@@ -1,4 +1,5 @@
 const { getDb, withTransaction } = require('../../config/db');
+const { logAudit } = require('../../utils/auditLogger');
 const {
   VALID_CHARGE_CATEGORIES,
   syncBookingPaymentSummary,
@@ -101,7 +102,13 @@ async function addBookingCharge(req, res, next) {
         [bookingId]
       );
       const oldChargesSum = Number(sumRow.total || 0);
-      const roomTotal = Math.max(0, Number(booking.total_price || 0) - oldChargesSum);
+      const roomTotal =
+        booking.room_subtotal !== null && booking.room_subtotal !== undefined
+          ? Math.max(
+              0,
+              Number(booking.room_subtotal) - Number(booking.discount_amount || 0)
+            )
+          : Math.max(0, Number(booking.total_price || 0) - oldChargesSum);
       const amount = Math.round(quantity * unitPrice);
 
       const insertResult = await db.run(
@@ -116,6 +123,22 @@ async function addBookingCharge(req, res, next) {
         bookingId,
       ]);
       await syncBookingPaymentSummary(db, bookingId);
+
+      await logAudit(db, req.user, {
+        action: 'charge.add',
+        entityType: 'booking',
+        entityId: bookingId,
+        summary: `Thêm phụ thu "${name}" (${Math.round(amount).toLocaleString('vi-VN')}đ) cho đơn #${bookingId}`,
+        metadata: {
+          charge_id: insertResult.lastID,
+          name,
+          category,
+          quantity,
+          unit_price: unitPrice,
+          amount,
+          total_price: newTotalPrice,
+        },
+      });
 
       const charge = await db.get('SELECT * FROM booking_charges WHERE id = ?', [
         insertResult.lastID,
@@ -183,7 +206,13 @@ async function deleteBookingCharge(req, res, next) {
         [bookingId]
       );
       const oldChargesSum = Number(sumRow.total || 0);
-      const roomTotal = Math.max(0, Number(booking.total_price || 0) - oldChargesSum);
+      const roomTotal =
+        booking.room_subtotal !== null && booking.room_subtotal !== undefined
+          ? Math.max(
+              0,
+              Number(booking.room_subtotal) - Number(booking.discount_amount || 0)
+            )
+          : Math.max(0, Number(booking.total_price || 0) - oldChargesSum);
 
       await db.run('DELETE FROM booking_charges WHERE id = ? AND booking_id = ?', [
         chargeId,
@@ -202,6 +231,19 @@ async function deleteBookingCharge(req, res, next) {
         bookingId,
       ]);
       await syncBookingPaymentSummary(db, bookingId);
+
+      await logAudit(db, req.user, {
+        action: 'charge.delete',
+        entityType: 'booking',
+        entityId: bookingId,
+        summary: `Xóa phụ thu "${charge.name}" (${Math.round(Number(charge.amount || 0)).toLocaleString('vi-VN')}đ) khỏi đơn #${bookingId}`,
+        metadata: {
+          charge_id: chargeId,
+          name: charge.name,
+          amount: charge.amount,
+          total_price: newTotalPrice,
+        },
+      });
 
       return getBookingDetailWithCharges(db, bookingId);
     });

@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const { getDb } = require('../../config/db');
+const { logAudit } = require('../../utils/auditLogger');
 const { VALID_USER_ROLES, USER_SAFE_COLUMNS } = require('./adminShared');
 
 /**
@@ -88,6 +89,14 @@ async function createUser(req, res, next) {
       [result.lastID]
     );
 
+    await logAudit(db, req.user, {
+      action: 'user.create',
+      entityType: 'user',
+      entityId: createdUser.id,
+      summary: `Tạo tài khoản ${createdUser.full_name} (${createdUser.role})`,
+      metadata: { email: createdUser.email, role: createdUser.role },
+    });
+
     return res.status(201).json({
       message: `Đã tạo tài khoản ${createdUser.full_name} thành công.`,
       user: createdUser,
@@ -125,6 +134,14 @@ async function updateUserRole(req, res, next) {
 
     await db.run('UPDATE users SET role = ? WHERE id = ?', [nextRole, userId]);
     const updated = await db.get(`SELECT ${USER_SAFE_COLUMNS} FROM users WHERE id = ?`, [userId]);
+
+    await logAudit(db, req.user, {
+      action: 'user.role',
+      entityType: 'user',
+      entityId: userId,
+      summary: `Đổi vai trò ${updated.full_name}: ${existing.role} → ${nextRole}`,
+      metadata: { from: existing.role, to: nextRole, email: updated.email },
+    });
 
     return res.json({
       message: `Đã cập nhật vai trò cho ${updated.full_name}.`,
@@ -169,6 +186,14 @@ async function updateUserStatus(req, res, next) {
 
     await db.run('UPDATE users SET is_active = ? WHERE id = ?', [nextActive, userId]);
     const updated = await db.get(`SELECT ${USER_SAFE_COLUMNS} FROM users WHERE id = ?`, [userId]);
+
+    await logAudit(db, req.user, {
+      action: 'user.status',
+      entityType: 'user',
+      entityId: userId,
+      summary: `${nextActive === 1 ? 'Mở khóa' : 'Khóa'} tài khoản ${updated.full_name}`,
+      metadata: { from: existing.is_active, to: nextActive, email: updated.email },
+    });
 
     return res.json({
       message:

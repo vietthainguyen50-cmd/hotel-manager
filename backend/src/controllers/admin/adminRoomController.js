@@ -1,6 +1,8 @@
 const { getDb, withTransaction } = require('../../config/db');
+const { logAudit } = require('../../utils/auditLogger');
 const {
   VALID_ROOM_STATUSES,
+  VALID_HOUSEKEEPING_STATUSES,
   BOOKING_DETAIL_SQL,
   attachBookingCharges,
 } = require('./adminShared');
@@ -18,6 +20,7 @@ async function listAllRooms(req, res, next) {
          r.room_type_id,
          r.floor,
          r.status,
+         r.housekeeping_status,
          rt.name AS room_type_name,
          rt.base_price,
          rt.capacity,
@@ -124,6 +127,17 @@ async function updateRoomStatus(req, res, next) {
       }
 
       await db.run('UPDATE rooms SET status = ? WHERE id = ?', [status, roomId]);
+      await logAudit(db, req.user, {
+        action: 'room.status',
+        entityType: 'room',
+        entityId: roomId,
+        summary: `Đổi trạng thái phòng ${existing.room_number}: ${existing.status} → ${status}`,
+        metadata: {
+          room_number: existing.room_number,
+          from: existing.status,
+          to: status,
+        },
+      });
       const updated = await db.get(
         `SELECT r.*, rt.name AS room_type_name, rt.base_price, rt.capacity, rt.image_url
          FROM rooms r
@@ -137,6 +151,74 @@ async function updateRoomStatus(req, res, next) {
 
     return res.json({
       message: `Đã cập nhật trạng thái Phòng ${result.existing.room_number}.`,
+      room: result.updated,
+    });
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
+    return next(error);
+  }
+}
+
+/**
+ * PATCH /api/admin/rooms/:id/housekeeping
+ */
+async function updateRoomHousekeeping(req, res, next) {
+  try {
+    const roomId = Number(req.params.id);
+    const housekeepingStatus = String(req.body.housekeeping_status || '').trim();
+
+    if (!Number.isInteger(roomId) || roomId < 1) {
+      return res.status(400).json({ message: 'Mã phòng không hợp lệ.' });
+    }
+    if (!VALID_HOUSEKEEPING_STATUSES.includes(housekeepingStatus)) {
+      return res.status(400).json({
+        message: 'Trạng thái buồng phòng không hợp lệ (clean, dirty hoặc inspecting).',
+      });
+    }
+
+    const result = await withTransaction(async (db) => {
+      const existing = await db.get(
+        'SELECT id, room_number, housekeeping_status FROM rooms WHERE id = ?',
+        [roomId]
+      );
+      if (!existing) {
+        const err = new Error('Không tìm thấy phòng cần cập nhật.');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      await db.run('UPDATE rooms SET housekeeping_status = ? WHERE id = ?', [
+        housekeepingStatus,
+        roomId,
+      ]);
+
+      await logAudit(db, req.user, {
+        action: 'room.housekeeping',
+        entityType: 'room',
+        entityId: roomId,
+        summary: `Cập nhật buồng phòng ${existing.room_number}: ${existing.housekeeping_status} → ${housekeepingStatus}`,
+        metadata: {
+          room_number: existing.room_number,
+          from: existing.housekeeping_status,
+          to: housekeepingStatus,
+        },
+      });
+
+      const updated = await db.get(
+        `SELECT r.*, rt.name AS room_type_name, rt.base_price, rt.capacity, rt.image_url
+         FROM rooms r
+         JOIN room_types rt ON r.room_type_id = rt.id
+         WHERE r.id = ?`,
+        [roomId]
+      );
+
+      return { existing, updated };
+    });
+
+    return res.json({
+      message: `Đã cập nhật trạng thái vệ sinh Phòng ${result.existing.room_number}.`,
       room: result.updated,
     });
   } catch (error) {
@@ -201,6 +283,19 @@ async function createRoom(req, res, next) {
        WHERE r.id = ?`,
       [result.lastID]
     );
+
+    await logAudit(db, req.user, {
+      action: 'room.create',
+      entityType: 'room',
+      entityId: created.id,
+      summary: `Thêm phòng ${created.room_number} (Tầng ${created.floor})`,
+      metadata: {
+        room_number: created.room_number,
+        room_type_id: created.room_type_id,
+        floor: created.floor,
+        status: created.status,
+      },
+    });
 
     return res.status(201).json({
       message: `Đã thêm phòng ${roomNumber} thành công.`,
@@ -290,6 +385,20 @@ async function updateRoom(req, res, next) {
         [roomNumber, roomTypeId, floor, status, roomId]
       );
 
+      await logAudit(db, req.user, {
+        action: 'room.update',
+        entityType: 'room',
+        entityId: roomId,
+        summary: `Cập nhật thông tin phòng ${roomNumber}`,
+        metadata: {
+          previous_room_number: existing.room_number,
+          room_number: roomNumber,
+          room_type_id: roomTypeId,
+          floor,
+          status,
+        },
+      });
+
       return db.get(
         `SELECT r.*, rt.name AS room_type_name, rt.base_price, rt.capacity
          FROM rooms r
@@ -340,6 +449,13 @@ async function deleteRoom(req, res, next) {
     }
 
     await db.run('DELETE FROM rooms WHERE id = ?', [roomId]);
+    await logAudit(db, req.user, {
+      action: 'room.delete',
+      entityType: 'room',
+      entityId: roomId,
+      summary: `Xóa phòng ${existing.room_number}`,
+      metadata: { room_number: existing.room_number },
+    });
     return res.json({ message: `Đã xóa phòng ${existing.room_number} thành công.` });
   } catch (error) {
     return next(error);
@@ -349,6 +465,7 @@ async function deleteRoom(req, res, next) {
 module.exports = {
   listAllRooms,
   updateRoomStatus,
+  updateRoomHousekeeping,
   createRoom,
   updateRoom,
   deleteRoom,

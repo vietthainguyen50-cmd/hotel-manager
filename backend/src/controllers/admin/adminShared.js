@@ -42,6 +42,7 @@ const ALLOWED_TRANSITIONS = {
 };
 
 const VALID_ROOM_STATUSES = ['available', 'occupied', 'maintenance'];
+const VALID_HOUSEKEEPING_STATUSES = ['clean', 'dirty', 'inspecting'];
 const VALID_USER_ROLES = ['guest', 'staff', 'admin'];
 const VALID_CHARGE_CATEGORIES = ['service', 'minibar', 'laundry', 'food', 'surcharge', 'other'];
 const VALID_PAYMENT_METHODS = ['cash', 'transfer', 'card'];
@@ -57,6 +58,7 @@ const BOOKING_DETAIL_SQL = `
     r.room_number,
     r.floor,
     r.status AS room_status,
+    r.housekeeping_status,
     rt.name AS room_type_name,
     rt.base_price,
     p.id AS payment_id,
@@ -217,6 +219,7 @@ module.exports = {
   PAYMENT_TX_TYPE_LABEL_MAP,
   ALLOWED_TRANSITIONS,
   VALID_ROOM_STATUSES,
+  VALID_HOUSEKEEPING_STATUSES,
   VALID_USER_ROLES,
   VALID_CHARGE_CATEGORIES,
   VALID_PAYMENT_METHODS,

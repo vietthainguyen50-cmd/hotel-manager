@@ -1,14 +1,42 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Check, Copy, QrCode, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, QrCode, RefreshCw, X } from 'lucide-react';
+import api from '../services/api';
 import { formatCurrencyVnd } from '../utils/dateUtils';
 import { attachDialogLightDismissFallback } from '../utils/polyfills';
 
-export default function VietQRModal({ open, booking, onClose }) {
+const DEFAULT_VIETQR_CONFIG = {
+  bank_id: 'MB',
+  account_no: '0123456789',
+  account_name: 'HOTEL DEMO',
+  webhook_enabled: false,
+  simulator_enabled: false,
+};
+
+const BANK_DISPLAY_NAMES = {
+  MB: 'MB Bank (Quân đội)',
+  VCB: 'Vietcombank',
+  TCB: 'Techcombank',
+  ACB: 'ACB',
+  BIDV: 'BIDV',
+  VPB: 'VPBank',
+  ICB: 'VietinBank',
+  CTG: 'VietinBank',
+  TPB: 'TPBank',
+};
+
+export default function VietQRModal({ open, booking, onClose, onPaid }) {
   const dialogRef = useRef(null);
+  const onPaidRef = useRef(onPaid);
   const titleId = useId();
-  const [imgError, setImgError] = useState(false);
+  const [config, setConfig] = useState(DEFAULT_VIETQR_CONFIG);
+  const [failedQrUrl, setFailedQrUrl] = useState('');
   const [copied, setCopied] = useState(false);
+  const [paidBookingId, setPaidBookingId] = useState(null);
+
+  useEffect(() => {
+    onPaidRef.current = onPaid;
+  }, [onPaid]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -41,6 +69,69 @@ export default function VietQRModal({ open, booking, onClose }) {
     };
   }, [onClose]);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const res = await api.get('/payments/vietqr-config');
+        if (!cancelled && res?.data) {
+          setConfig({
+            bank_id: res.data.bank_id || DEFAULT_VIETQR_CONFIG.bank_id,
+            account_no: res.data.account_no || DEFAULT_VIETQR_CONFIG.account_no,
+            account_name: res.data.account_name || DEFAULT_VIETQR_CONFIG.account_name,
+            webhook_enabled: Boolean(res.data.webhook_enabled),
+            simulator_enabled: Boolean(res.data.simulator_enabled),
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setConfig(DEFAULT_VIETQR_CONFIG);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const bookingId = booking?.id;
+  const isAlreadyPaid =
+    booking?.payment_status === 'paid' ||
+    Boolean(bookingId && paidBookingId === bookingId);
+
+  useEffect(() => {
+    if (!open || !bookingId || isAlreadyPaid) return undefined;
+    let cancelled = false;
+    let intervalId;
+
+    const pollPaymentStatus = async () => {
+      try {
+        const res = await api.get('/bookings/my');
+        if (cancelled) return;
+        const list = Array.isArray(res?.data) ? res.data : res?.data?.bookings || [];
+        const updated = list.find((item) => Number(item?.id) === Number(bookingId));
+        if (updated && updated.payment_status === 'paid') {
+          clearInterval(intervalId);
+          setPaidBookingId(bookingId);
+          toast.success('Thanh toán đã được xác nhận tự động!');
+          onPaidRef.current?.(updated);
+        }
+      } catch {
+        // Ignore transient network errors while polling.
+      }
+    };
+
+    intervalId = setInterval(pollPaymentStatus, 4000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
+  }, [open, bookingId, isAlreadyPaid]);
+
   const totalPrice = Math.round(Number(booking?.total_price || 0));
   const rawRemaining =
     booking?.remaining_amount !== undefined
@@ -57,8 +148,12 @@ export default function VietQRModal({ open, booking, onClose }) {
     rawRemaining < totalPrice;
   const transferContent = booking ? `DATPHONG${booking.id}` : '';
   const qrUrl = booking
-    ? `https://img.vietqr.io/image/MB-0123456789-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferContent)}&accountName=HOTEL%20DEMO`
+    ? `https://img.vietqr.io/image/${encodeURIComponent(config.bank_id)}-${encodeURIComponent(config.account_no)}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(transferContent)}&accountName=${encodeURIComponent(config.account_name)}`
     : '';
+  const imgError = Boolean(qrUrl && failedQrUrl === qrUrl);
+  const bankLabel =
+    BANK_DISPLAY_NAMES[String(config.bank_id || '').toUpperCase()] || config.bank_id;
+  const autoConfirmEnabled = config.webhook_enabled || config.simulator_enabled;
 
   const handleCopyContent = async () => {
     if (!transferContent) return;
@@ -110,12 +205,25 @@ export default function VietQRModal({ open, booking, onClose }) {
 
         {booking && (
           <div className="mt-5 space-y-4">
+            {isAlreadyPaid && (
+              <div
+                role="status"
+                className="flex items-center gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800"
+              >
+                <CheckCircle2
+                  className="h-5 w-5 shrink-0 text-emerald-600"
+                  aria-hidden="true"
+                />
+                <span>Thanh toán đã được xác nhận tự động!</span>
+              </div>
+            )}
+
             <div className="flex flex-col items-center rounded-xl border border-[#E5E7EB] bg-[#F7F9FA] p-4">
               {!imgError ? (
                 <img
                   src={qrUrl}
                   alt={`Mã VietQR thanh toán đơn #${booking.id}`}
-                  onError={() => setImgError(true)}
+                  onError={() => setFailedQrUrl(qrUrl)}
                   className="h-64 w-64 rounded-lg bg-white object-contain p-2 shadow-xs"
                 />
               ) : (
@@ -134,15 +242,19 @@ export default function VietQRModal({ open, booking, onClose }) {
             <div className="space-y-2.5 rounded-xl border border-[#E5E7EB] bg-white p-4 text-sm">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[#687176]">Ngân hàng</span>
-                <span className="font-semibold text-[#03121A]">MB Bank (Quân đội)</span>
+                <span className="font-semibold text-[#03121A]">{bankLabel}</span>
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[#687176]">Số tài khoản</span>
-                <span className="tabular-nums font-bold text-[#03121A]">0123456789</span>
+                <span className="tabular-nums font-bold text-[#03121A]">
+                  {config.account_no}
+                </span>
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[#687176]">Chủ tài khoản</span>
-                <span className="font-semibold text-[#03121A]">HOTEL DEMO</span>
+                <span className="font-semibold text-[#03121A]">
+                  {config.account_name}
+                </span>
               </div>
               {isPartiallyPaid && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
@@ -188,9 +300,24 @@ export default function VietQRModal({ open, booking, onClose }) {
               </div>
             </div>
 
-            <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900">
-              Lưu ý: Đây là mã QR mô phỏng phục vụ đồ án (tài khoản ngân hàng demo). Sau khi chuyển khoản, lễ tân sẽ xác nhận trạng thái thanh toán cho đơn của bạn.
-            </p>
+            {!isAlreadyPaid && (
+              autoConfirmEnabled ? (
+                <p className="flex items-start gap-2 rounded-xl border border-[#0194F3]/30 bg-[#ECF8FF] px-3.5 py-2.5 text-xs leading-relaxed text-[#03121A]">
+                  <RefreshCw
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[#0194F3]"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Hệ thống hỗ trợ xác nhận tự động trong vài giây sau khi bạn chuyển khoản đúng nội dung{' '}
+                    <strong>{transferContent}</strong>. Vui lòng giữ cửa sổ này mở để theo dõi trạng thái.
+                  </span>
+                </p>
+              ) : (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900">
+                  Lưu ý: Đây là mã QR mô phỏng phục vụ đồ án (tài khoản ngân hàng demo). Sau khi chuyển khoản, lễ tân sẽ xác nhận trạng thái thanh toán cho đơn của bạn.
+                </p>
+              )
+            )}
 
             <div className="flex justify-end">
               <button
