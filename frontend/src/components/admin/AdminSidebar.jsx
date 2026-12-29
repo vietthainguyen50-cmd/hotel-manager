@@ -103,9 +103,9 @@ function SidebarContent({
             }}
             className={navBtnClass(activeView === 'bookings')}
           >
-            <span className="flex items-center gap-2.5">
+            <span className="flex items-center gap-2.5 whitespace-nowrap">
               <CalendarCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Quản lý Đơn đặt phòng</span>
+              <span>Đơn đặt phòng</span>
             </span>
             <span className={pillClass(activeView === 'bookings')}>
               {bookingsCount}
@@ -121,7 +121,7 @@ function SidebarContent({
             }}
             className={navBtnClass(activeView === 'rooms')}
           >
-            <span className="flex items-center gap-2.5">
+            <span className="flex items-center gap-2.5 whitespace-nowrap">
               <BedDouble className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{isAdmin ? 'Quản lý Phòng' : 'Tình trạng phòng'}</span>
             </span>
@@ -155,9 +155,9 @@ function SidebarContent({
               }}
               className={navBtnClass(activeView === 'room_types')}
             >
-              <span className="flex items-center gap-2.5">
+              <span className="flex items-center gap-2.5 whitespace-nowrap">
                 <Layers className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Quản lý Loại phòng</span>
+                <span>Loại phòng</span>
               </span>
               <span className={pillClass(activeView === 'room_types')}>
                 {roomTypesCount}
@@ -192,9 +192,9 @@ function SidebarContent({
               }}
               className={navBtnClass(activeView === 'users')}
             >
-              <span className="flex items-center gap-2.5">
+              <span className="flex items-center gap-2.5 whitespace-nowrap">
                 <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>Quản lý Người dùng</span>
+                <span>Người dùng</span>
               </span>
               <span className={pillClass(activeView === 'users')}>
                 {usersCount}

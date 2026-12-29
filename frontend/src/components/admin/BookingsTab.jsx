@@ -1,10 +1,12 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowLeftRight,
   CheckCircle2,
   KeyRound,
   MessageSquareText,
+  MoreVertical,
   Printer,
   QrCode,
   Receipt,
@@ -20,6 +22,364 @@ import { BookingStatusBadge, PaymentStatusBadge } from '../StatusBadge';
 import { getPaymentMethodLabel } from '../../utils/paymentLabels';
 import { formatCurrencyVnd, formatDateVi } from '../../utils/dateUtils';
 import { BOOKING_FILTERS } from './adminConstants';
+
+function BookingRowActions({
+  booking: b,
+  busy,
+  todayIso,
+  simulatorEnabled,
+  onApproveBooking,
+  onRequestCheckIn,
+  onRequestCheckOut,
+  onOpenPayment,
+  onOpenCharges,
+  onOpenModify,
+  onOpenInvoice,
+  onRequestNoShow,
+  onRequestCancel,
+  onSimulateWebhook,
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState({ top: 0, left: 0, openUp: false });
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  const menuId = useId();
+
+  const isActive = ['pending', 'confirmed', 'checked_in'].includes(b.status);
+  const roomUnavailableForCheckIn =
+    b.room_status === 'maintenance' || b.room_status === 'occupied';
+  const checkInDisabledTitle =
+    b.room_status === 'maintenance'
+      ? 'Phòng đang bảo trì, không thể Check-in'
+      : b.room_status === 'occupied'
+        ? 'Phòng đang có khách khác chưa Check-out'
+        : undefined;
+
+  const canOpenPayment =
+    (b.status !== 'cancelled' && b.status !== 'no_show') ||
+    Number(b.paid_amount || 0) > 0;
+  const needsPayment =
+    b.status !== 'cancelled' &&
+    b.status !== 'no_show' &&
+    (b.payment_status === 'unpaid' || b.payment_status === 'partial');
+
+  const canSimulateQr = Boolean(
+    simulatorEnabled &&
+      onSimulateWebhook &&
+      b.payment_method === 'transfer' &&
+      b.payment_status !== 'paid' &&
+      isActive
+  );
+  const canNoShow =
+    (b.status === 'pending' || b.status === 'confirmed') &&
+    Boolean(b.check_in && b.check_in <= todayIso);
+  const canCancel = b.status === 'pending' || b.status === 'confirmed';
+  const chargesCount = Array.isArray(b.charges) ? b.charges.length : 0;
+
+  const invoiceAsPrimary = !isActive;
+  const paymentAsPrimary = isActive && needsPayment;
+
+  const updateMenuPosition = () => {
+    const btn = triggerRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = 224;
+    const estimatedHeight = 280;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
+    const rawLeft = rect.right - menuWidth;
+    const left = Math.max(12, Math.min(rawLeft, window.innerWidth - menuWidth - 12));
+    const top = openUp ? rect.top - 6 : rect.bottom + 6;
+    setMenuPos({ top, left, openUp });
+  };
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+
+    const handlePointerDown = (event) => {
+      if (
+        menuRef.current?.contains(event.target) ||
+        triggerRef.current?.contains(event.target)
+      ) {
+        return;
+      }
+      setMenuOpen(false);
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    const handleClose = () => setMenuOpen(false);
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleClose, true);
+    window.addEventListener('resize', handleClose);
+
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleClose, true);
+      window.removeEventListener('resize', handleClose);
+    };
+  }, [menuOpen]);
+
+  const handleToggleMenu = () => {
+    if (!menuOpen) {
+      updateMenuPosition();
+    }
+    setMenuOpen((prev) => !prev);
+  };
+
+  const runMenuAction = (fn) => {
+    setMenuOpen(false);
+    fn();
+  };
+
+  const secondaryItems = [];
+
+  if (b.status === 'pending') {
+    secondaryItems.push({
+      key: 'checkin',
+      label: 'Check-in ngay',
+      icon: KeyRound,
+      disabled: busy || roomUnavailableForCheckIn,
+      title: checkInDisabledTitle,
+      className: 'text-indigo-700 hover:bg-indigo-50',
+      onClick: () => onRequestCheckIn(b),
+    });
+  }
+
+  if (canOpenPayment && !paymentAsPrimary) {
+    secondaryItems.push({
+      key: 'payment',
+      label: needsPayment ? 'Thu tiền / Cọc' : 'Lịch sử thu / Hoàn tiền',
+      icon: Wallet,
+      disabled: busy,
+      className: 'text-[#03121A] hover:bg-[#ECF8FF] hover:text-[#007CE8]',
+      onClick: () => onOpenPayment(b),
+    });
+  }
+
+  if (canSimulateQr) {
+    secondaryItems.push({
+      key: 'simulate-qr',
+      label: 'Xác nhận QR',
+      icon: QrCode,
+      disabled: busy,
+      title: 'Giả lập webhook xác nhận thanh toán chuyển khoản VietQR',
+      className: 'text-emerald-700 hover:bg-emerald-50',
+      onClick: () => onSimulateWebhook(b),
+    });
+  }
+
+  if (isActive) {
+    secondaryItems.push({
+      key: 'charges',
+      label: 'Phụ thu',
+      icon: Receipt,
+      badge: chargesCount > 0 ? chargesCount : null,
+      disabled: busy,
+      className: 'text-amber-800 hover:bg-amber-50',
+      onClick: () => onOpenCharges(b),
+    });
+    secondaryItems.push({
+      key: 'modify',
+      label: 'Đổi / Gia hạn',
+      icon: ArrowLeftRight,
+      disabled: busy,
+      className: 'text-[#03121A] hover:bg-[#ECF8FF] hover:text-[#007CE8]',
+      onClick: () => onOpenModify(b),
+    });
+  }
+
+  if (!invoiceAsPrimary) {
+    secondaryItems.push({
+      key: 'invoice',
+      label: 'In hóa đơn',
+      icon: Printer,
+      disabled: false,
+      className: 'text-[#03121A] hover:bg-[#ECF8FF] hover:text-[#007CE8]',
+      onClick: () => onOpenInvoice(b),
+    });
+  }
+
+  const dangerItems = [];
+  if (canNoShow) {
+    dangerItems.push({
+      key: 'noshow',
+      label: 'Không đến',
+      icon: UserX,
+      disabled: busy,
+      className: 'text-slate-700 hover:bg-slate-100',
+      onClick: () => onRequestNoShow(b),
+    });
+  }
+  if (canCancel) {
+    dangerItems.push({
+      key: 'cancel',
+      label: 'Hủy đơn',
+      icon: XCircle,
+      disabled: busy,
+      className: 'text-rose-600 hover:bg-rose-50',
+      onClick: () => onRequestCancel(b),
+    });
+  }
+
+  const hasOverflowMenu = secondaryItems.length > 0 || dangerItems.length > 0;
+
+  return (
+    <div className="flex flex-nowrap items-center justify-end gap-1.5 sm:justify-start">
+      {b.status === 'pending' && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onApproveBooking(b.id)}
+          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#0194F3] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#007CE8] disabled:opacity-50"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Duyệt đơn</span>
+        </button>
+      )}
+
+      {b.status === 'confirmed' && (
+        <button
+          type="button"
+          disabled={busy || roomUnavailableForCheckIn}
+          title={checkInDisabledTitle}
+          onClick={() => onRequestCheckIn(b)}
+          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Check-in</span>
+        </button>
+      )}
+
+      {b.status === 'checked_in' && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onRequestCheckOut(b)}
+          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Check-out</span>
+        </button>
+      )}
+
+      {paymentAsPrimary && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onOpenPayment(b)}
+          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg bg-[#FF5E1F] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#E04F16] disabled:opacity-50"
+        >
+          <Wallet className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Thu tiền</span>
+        </button>
+      )}
+
+      {invoiceAsPrimary && (
+        <button
+          type="button"
+          onClick={() => onOpenInvoice(b)}
+          className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#03121A] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]"
+        >
+          <Printer className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Hóa đơn</span>
+        </button>
+      )}
+
+      {hasOverflowMenu && (
+        <button
+          ref={triggerRef}
+          type="button"
+          disabled={busy}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          aria-controls={menuOpen ? menuId : undefined}
+          aria-label={`Thêm thao tác cho đơn #${b.id}`}
+          onClick={handleToggleMenu}
+          className="relative inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#687176] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8] disabled:opacity-50"
+        >
+          <MoreVertical className="h-4 w-4" aria-hidden="true" />
+          {chargesCount > 0 && (
+            <span
+              className="absolute top-1 right-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white"
+              aria-hidden="true"
+            />
+          )}
+        </button>
+      )}
+
+      {menuOpen &&
+        createPortal(
+          <div
+            ref={menuRef}
+            id={menuId}
+            role="menu"
+            aria-label={`Menu thao tác đơn #${b.id}`}
+            style={{
+              position: 'fixed',
+              top: menuPos.top,
+              left: menuPos.left,
+              transform: menuPos.openUp ? 'translateY(-100%)' : 'none',
+            }}
+            className="z-50 w-56 rounded-xl border border-[#E5E7EB] bg-white p-1.5 shadow-lg"
+          >
+            {secondaryItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="menuitem"
+                  disabled={item.disabled}
+                  title={item.title}
+                  onClick={() => runMenuAction(item.onClick)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${item.className}`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </span>
+                  {item.badge != null && (
+                    <span className="tabular-nums rounded-full bg-amber-600 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+
+            {secondaryItems.length > 0 && dangerItems.length > 0 && (
+              <div className="my-1 border-t border-[#E5E7EB]" role="separator" />
+            )}
+
+            {dangerItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="menuitem"
+                  disabled={item.disabled}
+                  onClick={() => runMenuAction(item.onClick)}
+                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${item.className}`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}
 
 export default function BookingsTab({
   bookings,
@@ -124,7 +484,7 @@ export default function BookingsTab({
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="relative w-full sm:w-64 lg:w-72">
+          <div className="relative w-full sm:w-72 lg:w-80">
             <label htmlFor="admin-booking-search" className="visually-hidden">
               Tìm đơn đặt phòng theo mã, tên khách, CCCD hoặc số phòng
             </label>
@@ -267,7 +627,7 @@ export default function BookingsTab({
                         )}
                       </div>
                     </td>
-                    <td data-label="Phòng">
+                    <td data-label="Phòng" className="whitespace-nowrap">
                       <div className="text-right sm:text-left">
                         <p className="font-semibold text-[#03121A]">
                           Phòng {b.room_number}
@@ -298,13 +658,16 @@ export default function BookingsTab({
                           )}
                       </div>
                     </td>
-                    <td data-label="Nhận / Trả phòng">
-                      <div className="text-right sm:text-left tabular-nums">
+                    <td
+                      data-label="Nhận / Trả phòng"
+                      className="whitespace-nowrap"
+                    >
+                      <div className="tabular-nums text-right sm:text-left">
                         <p className="font-medium text-[#03121A]">
                           {formatDateVi(b.check_in)}
                         </p>
                         <p className="text-xs text-[#687176]">
-                          đến {formatDateVi(b.check_out)}
+                          → {formatDateVi(b.check_out)}
                         </p>
                       </div>
                     </td>
@@ -320,7 +683,7 @@ export default function BookingsTab({
                           <p className="mt-0.5 inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">
                             <Tag className="h-3 w-3 shrink-0" aria-hidden="true" />
                             <span>
-                              Mã: {b.voucher_code || 'Giảm giá'}
+                              {b.voucher_code || 'Giảm giá'}
                               {Number(b.discount_amount || 0) > 0
                                 ? ` (-${formatCurrencyVnd(b.discount_amount)})`
                                 : ''}
@@ -334,7 +697,7 @@ export default function BookingsTab({
                         )}
                       </div>
                     </td>
-                    <td data-label="Thanh toán">
+                    <td data-label="Thanh toán" className="whitespace-nowrap">
                       <div className="flex flex-col items-end gap-1 sm:items-start">
                         <PaymentStatusBadge status={b.payment_status} />
                         {(b.payment_status === 'partial' ||
@@ -361,201 +724,26 @@ export default function BookingsTab({
                         </span>
                       </div>
                     </td>
-                    <td data-label="Trạng thái">
+                    <td data-label="Trạng thái" className="whitespace-nowrap">
                       <BookingStatusBadge status={b.status} />
                     </td>
-                    <td data-label="Thao tác">
-                      <div className="flex flex-wrap justify-end gap-1.5 sm:justify-start">
-                        {b.status === 'pending' && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => onApproveBooking(b.id)}
-                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#0194F3] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#007CE8] disabled:opacity-50"
-                          >
-                            <CheckCircle2
-                              className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                            Duyệt đơn
-                          </button>
-                        )}
-
-                        {(b.status === 'pending' || b.status === 'confirmed') &&
-                          (() => {
-                            const roomUnavailableForCheckIn =
-                              b.room_status === 'maintenance' ||
-                              b.room_status === 'occupied';
-                            return (
-                              <button
-                                type="button"
-                                disabled={busy || roomUnavailableForCheckIn}
-                                title={
-                                  b.room_status === 'maintenance'
-                                    ? 'Phòng đang bảo trì, không thể Check-in'
-                                    : b.room_status === 'occupied'
-                                      ? 'Phòng đang có khách khác chưa Check-out'
-                                      : undefined
-                                }
-                                onClick={() => onRequestCheckIn(b)}
-                                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-                              >
-                                <KeyRound
-                                  className="h-3.5 w-3.5"
-                                  aria-hidden="true"
-                                />
-                                Check-in
-                              </button>
-                            );
-                          })()}
-
-                        {b.status === 'checked_in' && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => onRequestCheckOut(b)}
-                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
-                          >
-                            <Sparkles
-                              className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                            Check-out
-                          </button>
-                        )}
-
-                        {((b.status !== 'cancelled' && b.status !== 'no_show') ||
-                          Number(b.paid_amount || 0) > 0) &&
-                          (() => {
-                            const needsPayment =
-                              b.status !== 'cancelled' &&
-                              b.status !== 'no_show' &&
-                              (b.payment_status === 'unpaid' ||
-                                b.payment_status === 'partial');
-                            return (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => onOpenPayment(b)}
-                                className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
-                                  needsPayment
-                                    ? 'bg-[#FF5E1F] text-white hover:bg-[#E04F16]'
-                                    : 'border border-[#E5E7EB] bg-white text-[#03121A] hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]'
-                                }`}
-                              >
-                                <Wallet
-                                  className="h-3.5 w-3.5"
-                                  aria-hidden="true"
-                                />
-                                <span>Thu tiền / Cọc</span>
-                              </button>
-                            );
-                          })()}
-
-                        {simulatorEnabled &&
-                          onSimulateWebhook &&
-                          b.payment_method === 'transfer' &&
-                          b.payment_status !== 'paid' &&
-                          ['pending', 'confirmed', 'checked_in'].includes(
-                            b.status
-                          ) && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              title="Giả lập webhook xác nhận thanh toán chuyển khoản VietQR"
-                              onClick={() => onSimulateWebhook(b)}
-                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
-                            >
-                              <QrCode
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                              <span>Xác nhận QR</span>
-                            </button>
-                          )}
-
-                        {['pending', 'confirmed', 'checked_in'].includes(
-                          b.status
-                        ) && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => onOpenCharges(b)}
-                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
-                            >
-                              <Receipt
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                              <span>Phụ thu</span>
-                              {Array.isArray(b.charges) &&
-                                b.charges.length > 0 && (
-                                  <span className="tabular-nums rounded-full bg-amber-600 px-1.5 py-0.5 text-[10px] leading-none font-bold text-white">
-                                    {b.charges.length}
-                                  </span>
-                                )}
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => onOpenModify(b)}
-                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#03121A] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8] disabled:opacity-50"
-                            >
-                              <ArrowLeftRight
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                              <span>Đổi / Gia hạn</span>
-                            </button>
-                          </>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => onOpenInvoice(b)}
-                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#03121A] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]"
-                        >
-                          <Printer
-                            className="h-3.5 w-3.5"
-                            aria-hidden="true"
-                          />
-                          In hóa đơn
-                        </button>
-
-                        {(b.status === 'pending' || b.status === 'confirmed') &&
-                          b.check_in &&
-                          b.check_in <= todayIso && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => onRequestNoShow(b)}
-                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-200 disabled:opacity-50"
-                            >
-                              <UserX
-                                className="h-3.5 w-3.5"
-                                aria-hidden="true"
-                              />
-                              <span>Không đến</span>
-                            </button>
-                          )}
-
-                        {(b.status === 'pending' || b.status === 'confirmed') && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => onRequestCancel(b)}
-                            className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
-                          >
-                            <XCircle
-                              className="h-3.5 w-3.5"
-                              aria-hidden="true"
-                            />
-                            Hủy
-                          </button>
-                        )}
-                      </div>
+                    <td data-label="Thao tác" className="whitespace-nowrap">
+                      <BookingRowActions
+                        booking={b}
+                        busy={busy}
+                        todayIso={todayIso}
+                        simulatorEnabled={simulatorEnabled}
+                        onApproveBooking={onApproveBooking}
+                        onRequestCheckIn={onRequestCheckIn}
+                        onRequestCheckOut={onRequestCheckOut}
+                        onOpenPayment={onOpenPayment}
+                        onOpenCharges={onOpenCharges}
+                        onOpenModify={onOpenModify}
+                        onOpenInvoice={onOpenInvoice}
+                        onRequestNoShow={onRequestNoShow}
+                        onRequestCancel={onRequestCancel}
+                        onSimulateWebhook={onSimulateWebhook}
+                      />
                     </td>
                   </tr>
                 );
