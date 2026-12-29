@@ -17,12 +17,61 @@ function getFirstClientOrigin() {
   return (first || 'http://localhost:5173').replace(/\/+$/, '');
 }
 
-function isSmtpConfigured() {
+function parseFromAddress(rawFrom, fallbackEmail = '', fallbackName = 'Aurora Hotel') {
+  const str = String(rawFrom || '').trim();
+  const angleMatch = str.match(/^(.+?)\s*<([^<>]+)>$/);
+  if (angleMatch) {
+    return {
+      name: angleMatch[1].replace(/^["']|["']$/g, '').trim() || fallbackName,
+      email: angleMatch[2].trim(),
+    };
+  }
+  if (str.includes('@')) {
+    return { name: fallbackName, email: str };
+  }
+  return {
+    name: fallbackName,
+    email: String(fallbackEmail || '').trim(),
+  };
+}
+
+function getBrevoSender() {
+  const explicitEmail = String(process.env.BREVO_SENDER_EMAIL || '').trim();
+  const explicitName = String(process.env.BREVO_SENDER_NAME || '').trim();
+  const fromParsed = parseFromAddress(process.env.SMTP_FROM, '');
+  const smtpUser = String(process.env.SMTP_USER || '').trim();
+  const isExampleFrom = fromParsed.email.toLowerCase() === 'no-reply@aurorahotel.com';
+
+  const email = explicitEmail || (!isExampleFrom && fromParsed.email) || smtpUser;
+  const name = explicitName || fromParsed.name || 'Aurora Hotel';
+  return email ? { name, email } : null;
+}
+
+function isBrevoConfigured() {
+  return Boolean(String(process.env.BREVO_API_KEY || '').trim() && getBrevoSender());
+}
+
+function isResendConfigured() {
+  return Boolean(String(process.env.RESEND_API_KEY || '').trim());
+}
+
+function isRawSmtpConfigured() {
   return Boolean(
     String(process.env.SMTP_HOST || '').trim() &&
       String(process.env.SMTP_USER || '').trim() &&
       String(process.env.SMTP_PASS || '').trim()
   );
+}
+
+function getActiveEmailMode() {
+  if (isBrevoConfigured()) return 'brevo';
+  if (isResendConfigured()) return 'resend';
+  if (isRawSmtpConfigured()) return 'smtp';
+  return 'console_preview';
+}
+
+function isSmtpConfigured() {
+  return getActiveEmailMode() !== 'console_preview';
 }
 
 function maskEmail(email) {
@@ -35,19 +84,73 @@ function maskEmail(email) {
 }
 
 function getSmtpStatus() {
-  const configured = isSmtpConfigured();
+  const mode = getActiveEmailMode();
+  if (mode === 'brevo') {
+    const sender = getBrevoSender();
+    return {
+      configured: true,
+      mode: 'brevo',
+      provider: 'Brevo HTTP API',
+      host: 'api.brevo.com',
+      port: 443,
+      secure: true,
+      from: `${sender.name} <${sender.email}>`,
+      user_masked: maskEmail(sender.email),
+    };
+  }
+  if (mode === 'resend') {
+    const resendFrom = getResendFromAddress();
+    const parsed = parseFromAddress(resendFrom);
+    return {
+      configured: true,
+      mode: 'resend',
+      provider: 'Resend HTTP API',
+      host: 'api.resend.com',
+      port: 443,
+      secure: true,
+      from: resendFrom,
+      user_masked: maskEmail(parsed.email),
+    };
+  }
+  if (mode === 'smtp') {
+    const host = String(process.env.SMTP_HOST || '').trim();
+    const port = Number(process.env.SMTP_PORT || 587);
+    const secure = String(process.env.SMTP_SECURE || 'false').toLowerCase() === 'true';
+    return {
+      configured: true,
+      mode: 'smtp',
+      provider: 'SMTP',
+      host: host || null,
+      port: Number.isFinite(port) ? port : 587,
+      secure,
+      from: getFromAddress(),
+      user_masked: maskEmail(process.env.SMTP_USER),
+    };
+  }
+
   const host = String(process.env.SMTP_HOST || '').trim();
   const port = Number(process.env.SMTP_PORT || 587);
   const secure = String(process.env.SMTP_SECURE || 'false').toLowerCase() === 'true';
   return {
-    configured,
-    mode: configured ? 'smtp' : 'console_preview',
+    configured: false,
+    mode: 'console_preview',
+    provider: null,
     host: host || null,
     port: Number.isFinite(port) ? port : 587,
     secure,
     from: getFromAddress(),
-    user_masked: configured ? maskEmail(process.env.SMTP_USER) : null,
+    user_masked: null,
   };
+}
+
+function getResendFromAddress() {
+  const explicit = String(process.env.RESEND_FROM || '').trim();
+  if (explicit) return explicit;
+  const fromParsed = parseFromAddress(process.env.SMTP_FROM, '');
+  if (fromParsed.email && fromParsed.email.toLowerCase() !== 'no-reply@aurorahotel.com') {
+    return `${fromParsed.name} <${fromParsed.email}>`;
+  }
+  return 'Aurora Hotel <onboarding@resend.dev>';
 }
 
 function getTransporter() {
@@ -58,6 +161,9 @@ function getTransporter() {
     host: String(process.env.SMTP_HOST).trim(),
     port: Number.isFinite(port) ? port : 587,
     secure,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
     auth: {
       user: String(process.env.SMTP_USER).trim(),
       pass: String(process.env.SMTP_PASS).trim(),
@@ -147,12 +253,85 @@ function buildBookingSummaryTable(booking) {
   `;
 }
 
+async function sendViaBrevo({ to, subject, text, html }) {
+  const apiKey = String(process.env.BREVO_API_KEY || '').trim();
+  const sender = getBrevoSender();
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': apiKey,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender,
+      to: [{ email: String(to).trim() }],
+      subject,
+      htmlContent: html,
+      textContent: text,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  const bodyText = await response.text();
+  let parsed = null;
+  try {
+    parsed = bodyText ? JSON.parse(bodyText) : null;
+  } catch {
+    parsed = null;
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      parsed?.message || `Brevo API error (${response.status}): ${bodyText.slice(0, 200)}`
+    );
+  }
+
+  return { delivered: true, mode: 'brevo', messageId: parsed?.messageId || null };
+}
+
+async function sendViaResend({ to, subject, text, html }) {
+  const apiKey = String(process.env.RESEND_API_KEY || '').trim();
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: getResendFromAddress(),
+      to: [String(to).trim()],
+      subject,
+      html,
+      text,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  const bodyText = await response.text();
+  let parsed = null;
+  try {
+    parsed = bodyText ? JSON.parse(bodyText) : null;
+  } catch {
+    parsed = null;
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      parsed?.message || `Resend API error (${response.status}): ${bodyText.slice(0, 200)}`
+    );
+  }
+
+  return { delivered: true, mode: 'resend', messageId: parsed?.id || null };
+}
+
 async function sendEmail({ to, subject, text, html, previewTag, allowTestSkip = true }) {
   if (!to || isPlaceholderEmail(to)) {
     return { delivered: false, skipped: true, error: 'Missing or placeholder recipient email.' };
   }
 
-  if (!isSmtpConfigured() || (allowTestSkip && process.env.NODE_ENV === 'test')) {
+  const mode = getActiveEmailMode();
+  if (mode === 'console_preview' || (allowTestSkip && process.env.NODE_ENV === 'test')) {
     if (process.env.NODE_ENV !== 'test') {
       console.log(`[Email Preview] ${previewTag} -> ${to} | ${subject}`);
     }
@@ -160,6 +339,12 @@ async function sendEmail({ to, subject, text, html, previewTag, allowTestSkip = 
   }
 
   try {
+    if (mode === 'brevo') {
+      return await sendViaBrevo({ to, subject, text, html });
+    }
+    if (mode === 'resend') {
+      return await sendViaResend({ to, subject, text, html });
+    }
     const transporter = getTransporter();
     const info = await transporter.sendMail({
       from: getFromAddress(),
@@ -170,8 +355,8 @@ async function sendEmail({ to, subject, text, html, previewTag, allowTestSkip = 
     });
     return { delivered: true, mode: 'smtp', messageId: info.messageId };
   } catch (err) {
-    console.error('[Email Service Error]', err.message);
-    return { delivered: false, mode: 'smtp', error: err.message };
+    console.error(`[Email Service Error:${mode}]`, err.message);
+    return { delivered: false, mode, error: err.message };
   }
 }
 
@@ -371,23 +556,27 @@ async function sendPasswordResetEmail({ to, fullName, resetUrl }) {
 }
 
 async function sendTestEmail({ to }) {
-  if (!isSmtpConfigured()) {
+  const status = getSmtpStatus();
+  if (!status.configured) {
     return {
       delivered: false,
       mode: 'console_preview',
-      error: 'Chưa cấu hình SMTP_HOST, SMTP_USER, SMTP_PASS trong backend/.env.',
+      error:
+        'Chưa cấu hình dịch vụ email (BREVO_API_KEY / RESEND_API_KEY hoặc SMTP_HOST, SMTP_USER, SMTP_PASS).',
     };
   }
 
+  const providerLabel = status.provider || 'SMTP';
+  const endpointLabel = `${status.host || ''}${status.port ? `:${status.port}` : ''}`;
   const sentAt = new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
-  const subject = '[Aurora Hotel] Kiểm tra kết nối Gmail SMTP thành công';
-  const text = `Xin chào,\n\nĐây là email kiểm tra từ hệ thống Aurora Hotel gửi lúc ${sentAt}. Cấu hình SMTP đang hoạt động bình thường!`;
+  const subject = `[Aurora Hotel] Kiểm tra kết nối ${providerLabel} thành công`;
+  const text = `Xin chào,\n\nĐây là email kiểm tra từ hệ thống Aurora Hotel gửi lúc ${sentAt}. Cấu hình ${providerLabel} (${endpointLabel}) đang hoạt động bình thường!`;
   const html = buildEmailLayout({
-    title: 'Kết nối SMTP thành công',
+    title: `Kết nối ${providerLabel} thành công`,
     accentColor: '#059669',
     bodyHtml: `
-      <p>Hệ thống <strong>Aurora Hotel</strong> đã gửi thành công email kiểm tra qua máy chủ SMTP thật.</p>
-      <p style="font-size:13px;color:#475569;">Thời gian gửi: <strong>${escapeHtml(sentAt)}</strong><br/>Máy chủ: <strong>${escapeHtml(process.env.SMTP_HOST)}:${escapeHtml(process.env.SMTP_PORT || 587)}</strong></p>
+      <p>Hệ thống <strong>Aurora Hotel</strong> đã gửi thành công email kiểm tra qua <strong>${escapeHtml(providerLabel)}</strong>.</p>
+      <p style="font-size:13px;color:#475569;">Thời gian gửi: <strong>${escapeHtml(sentAt)}</strong><br/>Máy chủ: <strong>${escapeHtml(endpointLabel)}</strong></p>
     `,
   });
 
@@ -396,7 +585,7 @@ async function sendTestEmail({ to }) {
     subject,
     text,
     html,
-    previewTag: 'SmtpTest',
+    previewTag: `EmailTest:${status.mode}`,
     allowTestSkip: false,
   });
 }

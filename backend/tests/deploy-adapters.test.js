@@ -24,6 +24,7 @@ const app = require('../src/server');
 const dbModule = require('../src/config/db');
 const { getDb, closeDb, isTursoEnabled, withTransaction } = dbModule;
 const { isCloudinaryConfigured } = require('../src/utils/cloudinaryUpload');
+const { getSmtpStatus } = require('../src/utils/emailService');
 
 let server;
 let baseUrl;
@@ -210,6 +211,51 @@ describe('Deploy adapters (libSQL/Turso, Cloudinary config, avatar URL validatio
       else process.env.CLOUDINARY_API_KEY = prevKey;
       if (prevSecret === undefined) delete process.env.CLOUDINARY_API_SECRET;
       else process.env.CLOUDINARY_API_SECRET = prevSecret;
+    }
+  });
+
+  it('5. prioritizes email provider status: brevo > resend > smtp without leaking keys', () => {
+    const keys = [
+      'BREVO_API_KEY',
+      'BREVO_SENDER_EMAIL',
+      'BREVO_SENDER_NAME',
+      'RESEND_API_KEY',
+      'RESEND_FROM',
+      'SMTP_HOST',
+      'SMTP_USER',
+      'SMTP_PASS',
+    ];
+    const backup = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+
+    try {
+      for (const k of keys) delete process.env[k];
+      assert.equal(getSmtpStatus().mode, 'console_preview');
+      assert.equal(getSmtpStatus().configured, false);
+
+      process.env.SMTP_HOST = 'smtp.gmail.com';
+      process.env.SMTP_USER = 'demo@gmail.com';
+      process.env.SMTP_PASS = 'secret-pass';
+      assert.equal(getSmtpStatus().mode, 'smtp');
+
+      process.env.RESEND_API_KEY = 're_test_secret';
+      const resendStatus = getSmtpStatus();
+      assert.equal(resendStatus.mode, 'resend');
+      assert.equal(resendStatus.host, 'api.resend.com');
+      assert.equal(resendStatus.port, 443);
+      assert.ok(!JSON.stringify(resendStatus).includes('re_test_secret'));
+
+      process.env.BREVO_API_KEY = 'xkeysib_test_secret';
+      process.env.BREVO_SENDER_EMAIL = 'sender@gmail.com';
+      const brevoStatus = getSmtpStatus();
+      assert.equal(brevoStatus.mode, 'brevo');
+      assert.equal(brevoStatus.host, 'api.brevo.com');
+      assert.equal(brevoStatus.port, 443);
+      assert.ok(!JSON.stringify(brevoStatus).includes('xkeysib_test_secret'));
+    } finally {
+      for (const k of keys) {
+        if (backup[k] === undefined) delete process.env[k];
+        else process.env[k] = backup[k];
+      }
     }
   });
 });

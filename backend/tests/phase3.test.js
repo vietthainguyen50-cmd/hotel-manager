@@ -16,6 +16,8 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key';
 process.env.SMTP_HOST = '';
 process.env.SMTP_USER = '';
 process.env.SMTP_PASS = '';
+process.env.BREVO_API_KEY = '';
+process.env.RESEND_API_KEY = '';
 process.env.CLIENT_URL = 'http://localhost:5173';
 
 const app = require('../src/server');

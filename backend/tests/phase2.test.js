@@ -18,6 +18,8 @@ process.env.GEMINI_API_KEY = '';
 process.env.SMTP_HOST = '';
 process.env.SMTP_USER = '';
 process.env.SMTP_PASS = '';
+process.env.BREVO_API_KEY = '';
+process.env.RESEND_API_KEY = '';
 process.env.PAYMENT_WEBHOOK_SECRET = 'test-webhook-secret-123';
 process.env.ENABLE_WEBHOOK_SIMULATOR = 'true';
 
