@@ -61,12 +61,6 @@ export default function Login() {
     }
   };
 
-  const fillDemoAccount = (demoEmail) => {
-    setEmail(demoEmail);
-    setPassword('123456');
-    setError('');
-  };
-
   const handleGoogleCredential = async (credential) => {
     setError('');
     setSubmitting(true);
@@ -234,36 +228,6 @@ export default function Login() {
           onCredential={handleGoogleCredential}
           onError={handleGoogleError}
         />
-
-        {/* Quick demo accounts placed underneath primary form */}
-        <div className="mt-6 rounded-xl border border-[#E5E7EB] bg-[#F7F9FA] p-4">
-          <p className="text-xs font-semibold text-[#687176]">
-            Tài khoản kiểm thử nhanh (mật khẩu: 123456)
-          </p>
-          <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => fillDemoAccount('khach@gmail.com')}
-              className="min-h-[38px] rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-2 text-xs font-semibold text-[#03121A] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF]"
-            >
-              Khách hàng
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemoAccount('letan@hotel.com')}
-              className="min-h-[38px] rounded-lg border border-[#0194F3]/30 bg-[#ECF8FF] px-2.5 py-2 text-xs font-semibold text-[#007CE8] transition hover:bg-[#0194F3]/15"
-            >
-              Lễ tân
-            </button>
-            <button
-              type="button"
-              onClick={() => fillDemoAccount('admin@hotel.com')}
-              className="min-h-[38px] rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-2 text-xs font-semibold text-purple-800 transition hover:bg-purple-100"
-            >
-              Quản trị viên
-            </button>
-          </div>
-        </div>
 
         <p className="mt-6 text-center text-sm text-[#687176]">
           Chưa có tài khoản?{' '}
