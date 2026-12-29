@@ -41,6 +41,7 @@ const {
   deletePricingRule,
 } = require('./admin/pricingController');
 const { simulateBookingWebhook } = require('./webhookController');
+const { getEmailStatus, sendAdminTestEmail } = require('./admin/emailAdminController');
 
 module.exports = {
   getStats,
@@ -75,4 +76,6 @@ module.exports = {
   updatePricingRule,
   deletePricingRule,
   simulateBookingWebhook,
+  getEmailStatus,
+  sendAdminTestEmail,
 };

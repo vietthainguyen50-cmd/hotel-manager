@@ -18,6 +18,7 @@ import {
   YAxis,
 } from 'recharts';
 import { RoomStatusBadge } from '../StatusBadge';
+import EmailSettingsCard from './EmailSettingsCard';
 import { formatCurrencyVnd, formatDateVi } from '../../utils/dateUtils';
 import { STATUS_CHART_COLORS, formatCompactVnd } from './adminConstants';
 
@@ -491,6 +492,8 @@ export default function OverviewTab({
           </div>
         </div>
       </div>
+
+      <EmailSettingsCard />
     </div>
   );
 }

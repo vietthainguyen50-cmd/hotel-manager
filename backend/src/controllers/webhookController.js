@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { getDb, withTransaction } = require('../config/db');
 const { logAudit } = require('../utils/auditLogger');
+const { sendBookingStatusEmail } = require('../utils/emailService');
 const {
   syncBookingPaymentSummary,
   getBookingDetailWithCharges,
@@ -225,6 +226,24 @@ async function handlePaymentWebhook(req, res, next) {
       content,
     });
 
+    if (!result.duplicate && result.booking?.guest_email) {
+      if (result.summary?.status === 'paid') {
+        sendBookingStatusEmail({
+          to: result.booking.guest_email,
+          guestName: result.booking.guest_name,
+          booking: result.booking,
+          eventType: 'paid',
+        }).catch(() => {});
+      } else if (result.auto_confirmed) {
+        sendBookingStatusEmail({
+          to: result.booking.guest_email,
+          guestName: result.booking.guest_name,
+          booking: result.booking,
+          eventType: 'confirmed',
+        }).catch(() => {});
+      }
+    }
+
     return res.json({
       success: true,
       ...result,
@@ -279,6 +298,24 @@ async function simulateBookingWebhook(req, res, next) {
       content: `DATPHONG${bookingId} SIMULATE`,
       note: `Mô phỏng thanh toán VietQR (${req.user?.full_name || 'Admin'})`,
     });
+
+    if (!result.duplicate && result.booking?.guest_email) {
+      if (result.summary?.status === 'paid') {
+        sendBookingStatusEmail({
+          to: result.booking.guest_email,
+          guestName: result.booking.guest_name,
+          booking: result.booking,
+          eventType: 'paid',
+        }).catch(() => {});
+      } else if (result.auto_confirmed) {
+        sendBookingStatusEmail({
+          to: result.booking.guest_email,
+          guestName: result.booking.guest_name,
+          booking: result.booking,
+          eventType: 'confirmed',
+        }).catch(() => {});
+      }
+    }
 
     return res.json({
       message: result.duplicate

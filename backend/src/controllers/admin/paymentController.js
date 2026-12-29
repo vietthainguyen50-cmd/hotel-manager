@@ -1,5 +1,6 @@
 const { getDb, withTransaction } = require('../../config/db');
 const { logAudit } = require('../../utils/auditLogger');
+const { sendBookingStatusEmail } = require('../../utils/emailService');
 const {
   VALID_PAYMENT_METHODS,
   VALID_PAYMENT_TX_TYPES,
@@ -173,8 +174,17 @@ async function recordBookingPayment(req, res, next) {
       );
       const updatedBooking = await getBookingDetailWithCharges(db, bookingId);
 
-      return { transaction, transactions, booking: updatedBooking };
+      return { transaction, transactions, booking: updatedBooking, becamePaid: summary?.status === 'paid' && type !== 'refund' };
     });
+
+    if (result.becamePaid && result.booking?.guest_email) {
+      sendBookingStatusEmail({
+        to: result.booking.guest_email,
+        guestName: result.booking.guest_name,
+        booking: result.booking,
+        eventType: 'paid',
+      }).catch(() => {});
+    }
 
     const msgMap = {
       deposit: 'Đã ghi nhận khoản đặt cọc thành công.',
@@ -268,6 +278,15 @@ async function updateBookingPayment(req, res, next) {
 
       return getBookingDetailWithCharges(db, bookingId);
     });
+
+    if (nextPaymentStatus === 'paid' && updatedBooking?.guest_email) {
+      sendBookingStatusEmail({
+        to: updatedBooking.guest_email,
+        guestName: updatedBooking.guest_name,
+        booking: updatedBooking,
+        eventType: 'paid',
+      }).catch(() => {});
+    }
 
     return res.json({
       message:

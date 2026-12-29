@@ -55,10 +55,17 @@ const forgotPasswordRateLimiter = createRateLimiter({
   message: 'Bạn đã yêu cầu đặt lại mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.',
 });
 
+const emailVerificationRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 5,
+  message: 'Bạn đã yêu cầu gửi email xác minh quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+});
+
 module.exports = {
   createRateLimiter,
   loginRateLimiter,
   registerRateLimiter,
   chatRateLimiter,
   forgotPasswordRateLimiter,
+  emailVerificationRateLimiter,
 };

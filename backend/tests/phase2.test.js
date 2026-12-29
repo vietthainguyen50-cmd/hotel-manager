@@ -14,6 +14,9 @@ process.env.DB_PATH = TEMP_DB_PATH;
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key';
 process.env.GEMINI_API_KEY = '';
+process.env.SMTP_HOST = '';
+process.env.SMTP_USER = '';
+process.env.SMTP_PASS = '';
 process.env.PAYMENT_WEBHOOK_SECRET = 'test-webhook-secret-123';
 process.env.ENABLE_WEBHOOK_SIMULATOR = 'true';
 

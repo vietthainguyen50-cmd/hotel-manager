@@ -11,9 +11,11 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import ForgotPassword from './pages/ForgotPassword';
 import ResetPassword from './pages/ResetPassword';
+import VerifyEmail from './pages/VerifyEmail';
 import MyBookings from './pages/MyBookings';
 import Profile from './pages/Profile';
 import ChatWidget from './components/ChatWidget';
+import EmailVerificationBanner from './components/EmailVerificationBanner';
 
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 
@@ -39,6 +41,7 @@ function AppShell() {
         }}
       />
       <Navbar />
+      <EmailVerificationBanner />
       <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
         <Routes>
           <Route path="/" element={<Home />} />
@@ -47,6 +50,7 @@ function AppShell() {
           <Route path="/register" element={<Register />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/reset-password" element={<ResetPassword />} />
+          <Route path="/verify-email" element={<VerifyEmail />} />
           <Route
             path="/my-bookings"
             element={

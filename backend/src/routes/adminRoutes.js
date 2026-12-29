@@ -32,6 +32,8 @@ const {
   updatePricingRule,
   deletePricingRule,
   simulateBookingWebhook,
+  getEmailStatus,
+  sendAdminTestEmail,
 } = require('../controllers/adminController');
 const {
   createRoomType,
@@ -91,5 +93,9 @@ router.get('/pricing-rules', authorizeRoles('admin'), listPricingRules);
 router.post('/pricing-rules', authorizeRoles('admin'), createPricingRule);
 router.put('/pricing-rules/:id', authorizeRoles('admin'), updatePricingRule);
 router.delete('/pricing-rules/:id', authorizeRoles('admin'), deletePricingRule);
+
+// Cau hinh & kiem tra email SMTP (chi admin)
+router.get('/email/status', authorizeRoles('admin'), getEmailStatus);
+router.post('/email/test', authorizeRoles('admin'), sendAdminTestEmail);
 
 module.exports = router;

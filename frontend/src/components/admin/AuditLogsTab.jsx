@@ -12,6 +12,7 @@ const ENTITY_FILTER_OPTIONS = [
   { key: 'voucher', label: 'Mã giảm giá' },
   { key: 'pricing_rule', label: 'Quy tắc giá' },
   { key: 'review', label: 'Đánh giá' },
+  { key: 'system', label: 'Hệ thống' },
 ];
 
 const ENTITY_BADGE_MAP = {
@@ -38,6 +39,10 @@ const ENTITY_BADGE_MAP = {
   review: {
     label: 'Đánh giá',
     classes: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  system: {
+    label: 'Hệ thống',
+    classes: 'bg-slate-50 text-slate-700 border-slate-200',
   },
 };
 

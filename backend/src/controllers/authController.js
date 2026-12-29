@@ -5,8 +5,10 @@ const { getDb, withTransaction } = require('../config/db');
 const { JWT_SECRET } = require('../middlewares/authMiddleware');
 const {
   isSmtpConfigured,
+  sendEmailVerificationEmail,
   sendPasswordResetEmail,
 } = require('../utils/emailService');
+const googleAuth = require('../utils/googleAuth');
 
 function sha256Hex(raw) {
   return crypto.createHash('sha256').update(String(raw)).digest('hex');
@@ -40,9 +42,39 @@ function sanitizeUser(user) {
     phone: user.phone || '',
     role: user.role,
     is_active: Number(user.is_active ?? 1),
+    email_verified: Boolean(Number(user.email_verified ?? 0)),
+    google_linked: Boolean(user.google_id),
     avatar_url: user.avatar_url || null,
     created_at: user.created_at,
   };
+}
+
+async function createAndSendVerificationToken(db, user) {
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = sha256Hex(rawToken);
+  const expiresAt = toSqliteUtcDateTime(new Date(Date.now() + 24 * 60 * 60 * 1000));
+
+  await db.run(
+    `UPDATE email_verification_tokens
+     SET used_at = CURRENT_TIMESTAMP
+     WHERE user_id = ? AND used_at IS NULL`,
+    [user.id]
+  );
+
+  await db.run(
+    `INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
+     VALUES (?, ?, ?)`,
+    [user.id, tokenHash, expiresAt]
+  );
+
+  const verifyUrl = `${getFirstClientOrigin()}/verify-email?token=${encodeURIComponent(rawToken)}`;
+  const emailResult = await sendEmailVerificationEmail({
+    to: user.email,
+    fullName: user.full_name,
+    verifyUrl,
+  });
+
+  return { rawToken, verifyUrl, emailResult };
 }
 
 /**
@@ -87,16 +119,26 @@ async function register(req, res, next) {
     );
 
     const newUser = await db.get(
-      'SELECT id, full_name, email, phone, role, is_active, avatar_url, created_at FROM users WHERE id = ?',
+      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
       [result.lastID]
     );
 
     const token = signToken(newUser);
-    return res.status(201).json({
-      message: 'Đăng ký tài khoản thành công.',
+    const { verifyUrl, rawToken } = await createAndSendVerificationToken(db, newUser).catch(
+      () => ({ verifyUrl: null, rawToken: null })
+    );
+
+    const responseBody = {
+      message: 'Đăng ký tài khoản thành công. Vui lòng kiểm tra email để xác minh tài khoản.',
       token,
       user: sanitizeUser(newUser),
-    });
+    };
+    if (process.env.NODE_ENV !== 'production' && !isSmtpConfigured() && verifyUrl) {
+      responseBody.dev_verify_url = verifyUrl;
+      responseBody.dev_verify_token = rawToken;
+    }
+
+    return res.status(201).json(responseBody);
   } catch (error) {
     return next(error);
   }
@@ -206,7 +248,7 @@ async function updateProfile(req, res, next) {
     );
 
     const updatedUser = await db.get(
-      'SELECT id, full_name, email, phone, role, is_active, avatar_url, created_at FROM users WHERE id = ?',
+      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
       [req.user.id]
     );
 
@@ -386,12 +428,219 @@ async function resetPassword(req, res, next) {
   }
 }
 
+/**
+ * POST /api/auth/send-verification (authenticated)
+ */
+async function sendVerificationEmail(req, res, next) {
+  try {
+    if (Number(req.user.email_verified ?? 0) === 1) {
+      return res.json({
+        message: 'Email của bạn đã được xác minh trước đó.',
+        already_verified: true,
+      });
+    }
+
+    const db = await getDb();
+    const { rawToken, verifyUrl, emailResult } = await createAndSendVerificationToken(
+      db,
+      req.user
+    );
+
+    if (isSmtpConfigured() && process.env.NODE_ENV !== 'test' && !emailResult.delivered) {
+      return res.status(502).json({
+        message: `Không thể gửi email xác minh: ${emailResult.error || 'Lỗi máy chủ SMTP.'}`,
+      });
+    }
+
+    const responseBody = {
+      message: isSmtpConfigured()
+        ? 'Đã gửi liên kết xác minh tới email của bạn. Vui lòng kiểm tra hộp thư (kể cả Spam).'
+        : 'Hệ thống đang ở chế độ preview cục bộ (chưa cấu hình SMTP). Bạn có thể mở liên kết xác minh bên dưới.',
+      delivered: Boolean(emailResult.delivered),
+    };
+    if (process.env.NODE_ENV !== 'production' && !isSmtpConfigured()) {
+      responseBody.dev_verify_url = verifyUrl;
+      responseBody.dev_verify_token = rawToken;
+    }
+
+    return res.json(responseBody);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
+ * POST /api/auth/verify-email (public)
+ */
+async function verifyEmail(req, res, next) {
+  try {
+    const token = String(req.body.token || '').trim();
+    if (!token) {
+      return res.status(400).json({ message: 'Mã xác minh email không hợp lệ.' });
+    }
+
+    const tokenHash = sha256Hex(token);
+    const updatedUser = await withTransaction(async (db) => {
+      const record = await db.get(
+        `SELECT evt.id, evt.user_id, evt.expires_at, evt.used_at, u.is_active
+         FROM email_verification_tokens evt
+         JOIN users u ON u.id = evt.user_id
+         WHERE evt.token_hash = ?
+           AND evt.used_at IS NULL
+           AND datetime(evt.expires_at) > datetime('now')`,
+        [tokenHash]
+      );
+
+      if (!record || Number(record.is_active) === 0) {
+        const err = new Error('Liên kết xác minh email không hợp lệ hoặc đã hết hạn.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      await db.run('UPDATE users SET email_verified = 1 WHERE id = ?', [record.user_id]);
+      await db.run(
+        `UPDATE email_verification_tokens
+         SET used_at = CURRENT_TIMESTAMP
+         WHERE user_id = ? AND used_at IS NULL`,
+        [record.user_id]
+      );
+
+      return db.get(
+        'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
+        [record.user_id]
+      );
+    });
+
+    return res.json({
+      message: 'Xác minh email thành công!',
+      user: sanitizeUser(updatedUser),
+    });
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
+    return next(error);
+  }
+}
+
+/**
+ * GET /api/auth/google-config
+ */
+function getGoogleConfig(req, res) {
+  return res.json({
+    enabled: googleAuth.isGoogleAuthConfigured(),
+    client_id: googleAuth.getGoogleClientId() || null,
+  });
+}
+
+/**
+ * POST /api/auth/google
+ */
+async function googleLogin(req, res, next) {
+  try {
+    if (!googleAuth.isGoogleAuthConfigured()) {
+      return res.status(503).json({
+        message: 'Đăng nhập bằng Google chưa được cấu hình trên máy chủ.',
+      });
+    }
+
+    const credential = typeof req.body?.credential === 'string'
+      ? req.body.credential.trim()
+      : '';
+    if (!credential) {
+      return res.status(400).json({
+        message: 'Thiếu thông tin xác thực từ Google.',
+      });
+    }
+
+    let verified;
+    try {
+      verified = await googleAuth.verifyGoogleIdToken(credential);
+    } catch {
+      return res.status(401).json({
+        message: 'Xác thực Google thất bại hoặc token đã hết hạn.',
+      });
+    }
+
+    const user = await withTransaction(async (db) => {
+      let existing = await db.get(
+        'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE google_id = ?',
+        [verified.googleId]
+      );
+
+      if (!existing) {
+        existing = await db.get(
+          'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE LOWER(email) = ?',
+          [verified.email]
+        );
+      }
+
+      if (existing) {
+        if (Number(existing.is_active) === 0) {
+          const err = new Error('Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.');
+          err.statusCode = 403;
+          throw err;
+        }
+
+        await db.run(
+          `UPDATE users
+           SET google_id = COALESCE(google_id, ?),
+               email_verified = 1,
+               avatar_url = COALESCE(avatar_url, ?)
+           WHERE id = ?`,
+          [verified.googleId, verified.avatarUrl, existing.id]
+        );
+
+        return db.get(
+          'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
+          [existing.id]
+        );
+      }
+
+      const randomPasswordHash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
+      const fallbackName = verified.email.split('@')[0];
+      const result = await db.run(
+        `INSERT INTO users (full_name, email, password_hash, role, is_active, email_verified, google_id, avatar_url)
+         VALUES (?, ?, ?, 'guest', 1, 1, ?, ?)`,
+        [
+          verified.fullName || fallbackName,
+          verified.email,
+          randomPasswordHash,
+          verified.googleId,
+          verified.avatarUrl,
+        ]
+      );
+
+      return db.get(
+        'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
+        [result.lastID]
+      );
+    });
+
+    const token = signToken(user);
+    return res.status(200).json({
+      message: 'Đăng nhập bằng Google thành công.',
+      token,
+      user: sanitizeUser(user),
+    });
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
+    return next(error);
+  }
+}
+
 module.exports = {
   register,
   login,
+  getGoogleConfig,
+  googleLogin,
   getMe,
   updateProfile,
   changePassword,
   forgotPassword,
   resetPassword,
+  sendVerificationEmail,
+  verifyEmail,
 };

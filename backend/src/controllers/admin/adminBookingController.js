@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const { getDb, withTransaction } = require('../../config/db');
 const { calculateNights, parseIsoDateUtcMs } = require('../../utils/dateUtils');
 const { logAudit } = require('../../utils/auditLogger');
+const { sendBookingStatusEmail } = require('../../utils/emailService');
 const {
   calculateDynamicRoomSubtotal,
   validateAndComputeVoucher,
@@ -514,6 +515,18 @@ async function updateBookingStatus(req, res, next) {
 
       return getBookingDetailWithCharges(db, bookingId);
     });
+
+    if (
+      updatedBooking?.guest_email &&
+      ['confirmed', 'cancelled', 'completed'].includes(nextStatus)
+    ) {
+      sendBookingStatusEmail({
+        to: updatedBooking.guest_email,
+        guestName: updatedBooking.guest_name,
+        booking: updatedBooking,
+        eventType: nextStatus,
+      }).catch(() => {});
+    }
 
     return res.json({
       message: 'Cập nhật trạng thái đơn đặt phòng thành công.',

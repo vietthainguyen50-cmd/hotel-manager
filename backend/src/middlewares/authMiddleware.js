@@ -25,7 +25,7 @@ async function authenticateToken(req, res, next) {
     const decoded = jwt.verify(token, JWT_SECRET);
     const db = await getDb();
     const user = await db.get(
-      'SELECT id, full_name, email, phone, role, is_active, avatar_url, created_at FROM users WHERE id = ?',
+      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
       [decoded.id]
     );
 
@@ -79,7 +79,7 @@ async function optionalAuthenticateToken(req, res, next) {
     const decoded = jwt.verify(token, JWT_SECRET);
     const db = await getDb();
     const user = await db.get(
-      'SELECT id, full_name, email, phone, role, is_active, avatar_url, created_at FROM users WHERE id = ?',
+      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
       [decoded.id]
     );
 

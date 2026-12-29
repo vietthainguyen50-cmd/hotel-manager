@@ -39,20 +39,20 @@ async function seed() {
   const guestHash = await bcrypt.hash('123456', 10);
 
   await db.run(
-    `INSERT OR IGNORE INTO users (full_name, email, password_hash, phone, role, is_active)
-     VALUES (?, ?, ?, ?, ?, 1)`,
+    `INSERT OR IGNORE INTO users (full_name, email, password_hash, phone, role, is_active, email_verified)
+     VALUES (?, ?, ?, ?, ?, 1, 1)`,
     ['Nguyễn Quản Trị', 'admin@hotel.com', adminHash, '0901000001', 'admin']
   );
 
   await db.run(
-    `INSERT OR IGNORE INTO users (full_name, email, password_hash, phone, role, is_active)
-     VALUES (?, ?, ?, ?, ?, 1)`,
+    `INSERT OR IGNORE INTO users (full_name, email, password_hash, phone, role, is_active, email_verified)
+     VALUES (?, ?, ?, ?, ?, 1, 1)`,
     ['Lê Lễ Tân', 'letan@hotel.com', staffHash, '0903000003', 'staff']
   );
 
   await db.run(
-    `INSERT OR IGNORE INTO users (full_name, email, password_hash, phone, role, is_active)
-     VALUES (?, ?, ?, ?, ?, 1)`,
+    `INSERT OR IGNORE INTO users (full_name, email, password_hash, phone, role, is_active, email_verified)
+     VALUES (?, ?, ?, ?, ?, 1, 1)`,
     ['Trần Minh Khách', 'khach@gmail.com', guestHash, '0902000002', 'guest']
   );
 

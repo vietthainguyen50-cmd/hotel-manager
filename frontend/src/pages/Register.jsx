@@ -3,13 +3,14 @@ import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Building2, Eye, EyeOff, UserPlus } from 'lucide-react';
 import { useAuth } from '../context/useAuth';
+import GoogleLoginButton from '../components/GoogleLoginButton';
 import { getRequestErrorMessage, useFormAriaSync } from '../utils/formValidation';
 import { useDocumentTitle } from '../utils/useDocumentTitle';
 
 export default function Register() {
   useDocumentTitle('Đăng ký tài khoản — Aurora Hotel');
 
-  const { register } = useAuth();
+  const { register, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
   const formRef = useRef(null);
 
@@ -53,6 +54,31 @@ export default function Register() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleGoogleCredential = async (credential) => {
+    setError('');
+    setSubmitting(true);
+    try {
+      const user = await loginWithGoogle(credential);
+      toast.success(`Chào mừng ${user.full_name}!`);
+      navigate('/', { replace: true });
+    } catch (err) {
+      const msg = getRequestErrorMessage(
+        err,
+        'Đăng ký bằng Google thất bại. Vui lòng thử lại.'
+      );
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleError = (msg) => {
+    const message = msg || 'Đăng ký bằng Google thất bại. Vui lòng thử lại.';
+    setError(message);
+    toast.error(message);
   };
 
   return (
@@ -213,6 +239,21 @@ export default function Register() {
             <span>{submitting ? 'Đang tạo tài khoản...' : 'Tạo tài khoản'}</span>
           </button>
         </form>
+
+        <div className="my-5 flex items-center gap-3" role="separator" aria-label="hoặc">
+          <div className="h-px flex-1 bg-[#E5E7EB]" />
+          <span className="text-xs font-semibold uppercase tracking-wide text-[#687176]">
+            hoặc
+          </span>
+          <div className="h-px flex-1 bg-[#E5E7EB]" />
+        </div>
+
+        <GoogleLoginButton
+          mode="signup"
+          disabled={submitting}
+          onCredential={handleGoogleCredential}
+          onError={handleGoogleError}
+        />
 
         <p className="mt-6 text-center text-sm text-[#687176]">
           Đã có tài khoản?{' '}

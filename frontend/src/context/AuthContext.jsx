@@ -71,6 +71,12 @@ export function AuthProvider({ children }) {
     return res.data.user;
   };
 
+  const loginWithGoogle = async (credential) => {
+    const res = await api.post('/auth/google', { credential });
+    persistAuth(res.data.token, res.data.user);
+    return res.data.user;
+  };
+
   const register = async (payload) => {
     const res = await api.post('/auth/register', payload);
     persistAuth(res.data.token, res.data.user);
@@ -100,6 +106,7 @@ export function AuthProvider({ children }) {
         isStaff: user?.role === 'staff',
         canAccessDashboard: user?.role === 'admin' || user?.role === 'staff',
         login,
+        loginWithGoogle,
         register,
         logout,
         updateUser,

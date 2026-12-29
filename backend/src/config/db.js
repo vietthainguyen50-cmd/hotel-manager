@@ -57,6 +57,8 @@ async function ensureLegacyColumnsBeforeSchema(db) {
   await addColumnIfMissing(db, 'bookings', 'room_subtotal', 'REAL');
   await addColumnIfMissing(db, 'payment_transactions', 'external_ref', 'TEXT');
   await addColumnIfMissing(db, 'vouchers', 'max_uses_per_user', 'INTEGER');
+  await addColumnIfMissing(db, 'users', 'email_verified', 'INTEGER NOT NULL DEFAULT 0');
+  await addColumnIfMissing(db, 'users', 'google_id', 'TEXT');
 }
 
 /**

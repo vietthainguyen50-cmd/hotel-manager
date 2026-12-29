@@ -2,7 +2,10 @@ import { useEffect } from 'react';
 
 export function getRequestErrorMessage(err, fallback) {
   if (!err?.response) {
-    return 'Không thể kết nối đến máy chủ API (cổng 5000). Vui lòng khởi động Backend.';
+    if (err?.isAxiosError || err?.code === 'ERR_NETWORK') {
+      return 'Không thể kết nối đến máy chủ API (cổng 5000). Vui lòng khởi động Backend.';
+    }
+    return err?.message || fallback;
   }
   return err.response.data?.message || fallback;
 }
