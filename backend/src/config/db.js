@@ -1,7 +1,5 @@
 const path = require('path');
 const fs = require('fs');
-const sqlite3 = require('sqlite3');
-const { open } = require('sqlite');
 
 function resolveDbPath() {
   return process.env.DB_PATH
@@ -427,7 +425,10 @@ async function getDb() {
   let db;
 
   if (tursoUrl) {
-    const { createClient } = require('@libsql/client');
+    const isRemoteLibsql = /^(libsql|https?|wss?):\/\//i.test(tursoUrl);
+    const { createClient } = isRemoteLibsql
+      ? require('@libsql/client/web')
+      : require('@libsql/client');
     const client = createClient({
       url: tursoUrl,
       authToken: process.env.TURSO_AUTH_TOKEN || undefined,
@@ -465,6 +466,8 @@ async function getDb() {
     }
   }
 
+  const sqlite3 = require('sqlite3');
+  const { open } = require('sqlite');
   const dbPath = resolveDbPath();
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
