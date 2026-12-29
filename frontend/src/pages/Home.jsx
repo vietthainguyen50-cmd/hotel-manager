@@ -272,133 +272,201 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Overlapping Search Card */}
+      {/* Unified Search, Quick Filter & Sort Card */}
       <div className="relative z-20 mx-auto -mt-14 max-w-7xl px-4 sm:-mt-16 sm:px-6">
         <search className="block">
-          <form
-            onSubmit={handleSearch}
-            className="rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-lg sm:p-6"
-          >
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-12">
-              <div className="form-field lg:col-span-3">
-                <label
-                  htmlFor="search-check-in"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-[#687176]"
-                >
-                  <CalendarDays className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
-                  Ngày nhận phòng
-                </label>
-                <input
-                  id="search-check-in"
-                  name="check_in"
-                  type="date"
-                  min={todayIso}
-                  value={checkIn}
-                  onChange={(e) => handleCheckInChange(e.target.value)}
-                  className="form-control"
-                />
-              </div>
+          <div className="rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-lg sm:p-6">
+            {/* Row 1: Date, Guests & Search Actions */}
+            <form onSubmit={handleSearch}>
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.85fr)_auto]">
+                <div className="form-field">
+                  <label
+                    htmlFor="search-check-in"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-[#687176]"
+                  >
+                    <CalendarDays className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
+                    Ngày nhận phòng
+                  </label>
+                  <input
+                    id="search-check-in"
+                    name="check_in"
+                    type="date"
+                    min={todayIso}
+                    value={checkIn}
+                    onChange={(e) => handleCheckInChange(e.target.value)}
+                    className="form-control"
+                  />
+                </div>
 
-              <div className="form-field lg:col-span-3">
-                <label
-                  htmlFor="search-check-out"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-[#687176]"
-                >
-                  <CalendarDays className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
-                  Ngày trả phòng
-                </label>
-                <input
-                  id="search-check-out"
-                  name="check_out"
-                  type="date"
-                  min={minCheckOut}
-                  value={checkOut}
-                  onChange={(e) => setCheckOut(e.target.value)}
-                  className="form-control"
-                />
-              </div>
+                <div className="form-field">
+                  <label
+                    htmlFor="search-check-out"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-[#687176]"
+                  >
+                    <CalendarDays className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
+                    Ngày trả phòng
+                  </label>
+                  <input
+                    id="search-check-out"
+                    name="check_out"
+                    type="date"
+                    min={minCheckOut}
+                    value={checkOut}
+                    onChange={(e) => setCheckOut(e.target.value)}
+                    className="form-control"
+                  />
+                </div>
 
-              <div className="form-field lg:col-span-2">
-                <label
-                  htmlFor="search-guests"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-[#687176]"
-                >
-                  <Users className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
-                  Số khách
-                </label>
-                <select
-                  id="search-guests"
-                  name="guests_count"
-                  value={guestsCount}
-                  onChange={(e) => setGuestsCount(e.target.value)}
-                  className="form-control"
-                >
-                  <option value="">Tất cả</option>
-                  <option value="1">Từ 1 khách</option>
-                  <option value="2">Từ 2 khách</option>
-                  <option value="3">Từ 3 khách</option>
-                  <option value="4">4 khách</option>
-                </select>
-              </div>
+                <div className="form-field">
+                  <label
+                    htmlFor="search-guests"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-[#687176]"
+                  >
+                    <Users className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
+                    Số khách
+                  </label>
+                  <select
+                    id="search-guests"
+                    name="guests_count"
+                    value={guestsCount}
+                    onChange={(e) => setGuestsCount(e.target.value)}
+                    className="form-control"
+                  >
+                    <option value="">Tất cả</option>
+                    <option value="1">Từ 1 khách</option>
+                    <option value="2">Từ 2 khách</option>
+                    <option value="3">Từ 3 khách</option>
+                    <option value="4">4 khách</option>
+                  </select>
+                </div>
 
-              <div className="form-field lg:col-span-2">
-                <label
-                  htmlFor="search-room-type"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-[#687176]"
-                >
+                <div className="flex items-end gap-2">
+                  <button
+                    type="submit"
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#FF5E1F] px-5 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-[#E04F16]"
+                  >
+                    <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Tìm phòng</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    aria-label="Đặt lại bộ lọc tìm kiếm"
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-[#E5E7EB] bg-white px-3 text-[#687176] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#0194F3]"
+                  >
+                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {/* Row 2: Integrated Quick Room Type Filter & Sort Strip */}
+            <div className="mt-4 flex flex-col gap-3 border-t border-[#E5E7EB] pt-4 lg:flex-row lg:items-center lg:justify-between">
+              <div
+                className="flex flex-wrap items-center gap-2"
+                role="group"
+                aria-label="Lọc nhanh theo loại phòng"
+              >
+                <span className="mr-1 inline-flex items-center gap-1 text-xs font-semibold text-[#687176]">
                   <BedDouble className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
-                  Hạng phòng
-                </label>
-                <select
-                  id="search-room-type"
-                  name="room_type_id"
-                  value={roomTypeId}
-                  onChange={(e) => setRoomTypeId(e.target.value)}
-                  className="form-control"
-                >
-                  <option value="">Tất cả hạng</option>
-                  {roomTypes.map((rt) => (
-                    <option key={rt.id} value={rt.id}>
-                      {rt.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-2">
-                <button
-                  type="submit"
-                  className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#FF5E1F] px-4 py-2.5 text-sm font-bold text-white shadow-xs transition hover:bg-[#E04F16]"
-                >
-                  <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Tìm phòng</span>
-                </button>
+                  Hạng phòng:
+                </span>
                 <button
                   type="button"
-                  onClick={handleReset}
-                  aria-label="Đặt lại bộ lọc tìm kiếm"
-                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#E5E7EB] bg-white px-3 text-[#687176] transition hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#0194F3]"
+                  aria-pressed={roomTypeId === ''}
+                  onClick={() => handleQuickRoomTypeSelect('')}
+                  className={`min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                    roomTypeId === ''
+                      ? 'bg-[#0194F3] text-white'
+                      : 'border border-[#E5E7EB] bg-white text-[#03121A] hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]'
+                  }`}
                 >
-                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  Tất cả
                 </button>
+                {roomTypes.map((rt) => {
+                  const active = String(roomTypeId) === String(rt.id);
+                  return (
+                    <button
+                      key={rt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleQuickRoomTypeSelect(String(rt.id))}
+                      className={`min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                        active
+                          ? 'bg-[#0194F3] text-white'
+                          : 'border border-[#E5E7EB] bg-white text-[#03121A] hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]'
+                      }`}
+                    >
+                      {rt.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="filter-price-range"
+                    className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#687176]"
+                  >
+                    <Filter className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
+                    <span>Khoảng giá</span>
+                  </label>
+                  <select
+                    id="filter-price-range"
+                    value={priceRange}
+                    onChange={(e) => setPriceRange(e.target.value)}
+                    className="min-h-[38px] rounded-lg border border-[#E5E7EB] bg-[#F7F9FA] px-3 py-1.5 text-xs font-semibold text-[#03121A]"
+                  >
+                    {PRICE_RANGE_OPTIONS.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="sort-rooms-by"
+                    className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#687176]"
+                  >
+                    <ArrowUpDown className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
+                    <span>Sắp xếp</span>
+                  </label>
+                  <select
+                    id="sort-rooms-by"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value)}
+                    className="min-h-[38px] rounded-lg border border-[#E5E7EB] bg-[#F7F9FA] px-3 py-1.5 text-xs font-semibold text-[#03121A]"
+                  >
+                    {SORT_OPTIONS.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
 
             {selectedNights > 0 && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E7EB] pt-3 text-xs text-[#687176]">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#ECF8FF] px-3 py-2 text-xs text-[#03121A]">
                 <span>
                   Thời gian lưu trú đã chọn:{' '}
-                  <strong className="text-[#0194F3]">{selectedNights} đêm</strong>
+                  <strong className="font-bold text-[#0194F3]">{selectedNights} đêm</strong>
                 </span>
-                <span>Giá hiển thị trên mỗi phòng là đơn giá cho 1 đêm</span>
+                <span className="text-[#687176]">
+                  Giá hiển thị trên mỗi phòng là đơn giá cho 1 đêm
+                </span>
               </div>
             )}
-          </form>
+          </div>
         </search>
       </div>
 
       {/* Room Listing Section */}
-      <section className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-12">
+      <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="text-2xl font-bold text-[#03121A]">
@@ -421,92 +489,6 @@ export default function Home() {
               <span>Đặt lại bộ lọc</span>
             </button>
           )}
-        </div>
-
-        {/* Secondary Filter & Sort Bar */}
-        <div className="mt-5 flex flex-col gap-4 rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-xs lg:flex-row lg:items-center lg:justify-between">
-          <div
-            className="flex flex-wrap items-center gap-2"
-            role="group"
-            aria-label="Lọc nhanh theo loại phòng"
-          >
-            <button
-              type="button"
-              aria-pressed={roomTypeId === ''}
-              onClick={() => handleQuickRoomTypeSelect('')}
-              className={`min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                roomTypeId === ''
-                  ? 'bg-[#0194F3] text-white'
-                  : 'border border-[#E5E7EB] bg-white text-[#03121A] hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]'
-              }`}
-            >
-              Tất cả
-            </button>
-            {roomTypes.map((rt) => {
-              const active = String(roomTypeId) === String(rt.id);
-              return (
-                <button
-                  key={rt.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => handleQuickRoomTypeSelect(String(rt.id))}
-                  className={`min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                    active
-                      ? 'bg-[#0194F3] text-white'
-                      : 'border border-[#E5E7EB] bg-white text-[#03121A] hover:border-[#0194F3]/40 hover:bg-[#ECF8FF] hover:text-[#007CE8]'
-                  }`}
-                >
-                  {rt.name}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="filter-price-range"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#687176]"
-              >
-                <Filter className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
-                <span>Khoảng giá</span>
-              </label>
-              <select
-                id="filter-price-range"
-                value={priceRange}
-                onChange={(e) => setPriceRange(e.target.value)}
-                className="min-h-[38px] rounded-lg border border-[#E5E7EB] bg-[#F7F9FA] px-3 py-1.5 text-xs font-semibold text-[#03121A]"
-              >
-                {PRICE_RANGE_OPTIONS.map((opt) => (
-                  <option key={opt.key} value={opt.key}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor="sort-rooms-by"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#687176]"
-              >
-                <ArrowUpDown className="h-3.5 w-3.5 text-[#0194F3]" aria-hidden="true" />
-                <span>Sắp xếp</span>
-              </label>
-              <select
-                id="sort-rooms-by"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                className="min-h-[38px] rounded-lg border border-[#E5E7EB] bg-[#F7F9FA] px-3 py-1.5 text-xs font-semibold text-[#03121A]"
-              >
-                {SORT_OPTIONS.map((opt) => (
-                  <option key={opt.key} value={opt.key}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
         </div>
 
         {error && (
