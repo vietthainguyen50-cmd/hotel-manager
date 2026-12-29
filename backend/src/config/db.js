@@ -9,11 +9,177 @@ function resolveDbPath() {
     : path.resolve(__dirname, '../../database/hotel.db');
 }
 
+function resolveTursoUrl() {
+  const url = String(process.env.TURSO_DATABASE_URL || '').trim();
+  if (!url) {
+    return '';
+  }
+
+  const isRemote = /^(libsql|https):\/\//i.test(url);
+  if (
+    process.env.NODE_ENV === 'test' &&
+    isRemote &&
+    process.env.ALLOW_REMOTE_TURSO_IN_TEST !== 'true'
+  ) {
+    return '';
+  }
+
+  return url;
+}
+
+function isTursoEnabled() {
+  return Boolean(rawLibsqlClient || resolveTursoUrl());
+}
+
 const DB_PATH = resolveDbPath();
 const SCHEMA_PATH = path.resolve(__dirname, '../../database/schema.sql');
 
 let dbInstance = null;
+let rawLibsqlClient = null;
 let txQueue = Promise.resolve();
+
+function normalizeArgs(rest) {
+  if (rest.length === 0) {
+    return [];
+  }
+  const args = rest.length === 1 && Array.isArray(rest[0]) ? rest[0] : rest;
+  return args.map((value) => (value === undefined ? null : value));
+}
+
+function toPlainRow(columns, row) {
+  const obj = {};
+  for (let i = 0; i < columns.length; i += 1) {
+    const val = row[i];
+    obj[columns[i]] = typeof val === 'bigint' ? Number(val) : val;
+  }
+  return obj;
+}
+
+function splitSqlStatements(sql) {
+  const statements = [];
+  let current = '';
+  let inSingle = false;
+  let inDouble = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+        current += ch;
+      }
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+
+    if (!inSingle && !inDouble) {
+      if (ch === '-' && next === '-') {
+        inLineComment = true;
+        i += 1;
+        continue;
+      }
+      if (ch === '/' && next === '*') {
+        inBlockComment = true;
+        i += 1;
+        continue;
+      }
+    }
+
+    if (ch === "'" && !inDouble) {
+      current += ch;
+      if (inSingle && next === "'") {
+        current += next;
+        i += 1;
+      } else {
+        inSingle = !inSingle;
+      }
+      continue;
+    }
+
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      current += ch;
+      continue;
+    }
+
+    if (ch === ';' && !inSingle && !inDouble) {
+      const trimmed = current.trim();
+      if (trimmed) {
+        statements.push(trimmed);
+      }
+      current = '';
+      continue;
+    }
+
+    current += ch;
+  }
+
+  const tail = current.trim();
+  if (tail) {
+    statements.push(tail);
+  }
+  return statements;
+}
+
+function wrapLibsqlExecutor(executor) {
+  return {
+    async get(sql, ...rest) {
+      const rs = await executor.execute({
+        sql,
+        args: normalizeArgs(rest),
+      });
+      if (!rs.rows || rs.rows.length === 0) {
+        return undefined;
+      }
+      return toPlainRow(rs.columns, rs.rows[0]);
+    },
+    async all(sql, ...rest) {
+      const rs = await executor.execute({
+        sql,
+        args: normalizeArgs(rest),
+      });
+      if (!rs.rows || rs.rows.length === 0) {
+        return [];
+      }
+      return rs.rows.map((row) => toPlainRow(rs.columns, row));
+    },
+    async run(sql, ...rest) {
+      const rs = await executor.execute({
+        sql,
+        args: normalizeArgs(rest),
+      });
+      return {
+        lastID: rs.lastInsertRowid != null ? Number(rs.lastInsertRowid) : undefined,
+        changes: Number(rs.rowsAffected || 0),
+      };
+    },
+    async exec(sql) {
+      const script = String(sql || '').trim();
+      if (!script) {
+        return;
+      }
+      if (typeof executor.executeMultiple === 'function') {
+        await executor.executeMultiple(script);
+        return;
+      }
+      const statements = splitSqlStatements(script);
+      for (const stmt of statements) {
+        await executor.execute(stmt);
+      }
+    },
+  };
+}
 
 async function addColumnIfMissing(db, tableName, columnName, columnDef) {
   const tableExists = await db.get(
@@ -249,7 +415,7 @@ async function migrateSchemaIfNeeded(db) {
 }
 
 /**
- * Khoi tao va tra ve ket noi SQLite dung chung (Singleton).
+ * Khoi tao va tra ve ket noi SQLite hoac Turso (libSQL) dung chung (Singleton).
  * Tu dong bat PRAGMA foreign_keys = ON, tao bang tu schema.sql va migrate neu can.
  */
 async function getDb() {
@@ -257,10 +423,52 @@ async function getDb() {
     return dbInstance;
   }
 
+  const tursoUrl = resolveTursoUrl();
+  let db;
+
+  if (tursoUrl) {
+    const { createClient } = require('@libsql/client');
+    const client = createClient({
+      url: tursoUrl,
+      authToken: process.env.TURSO_AUTH_TOKEN || undefined,
+    });
+    rawLibsqlClient = client;
+    db = wrapLibsqlExecutor(client);
+
+    try {
+      await db.exec('PRAGMA foreign_keys = ON;');
+      try {
+        await db.exec('PRAGMA busy_timeout = 5000;');
+      } catch (_) {
+        // Remote libSQL (Turso) khong yeu cau busy_timeout cuc bo
+      }
+
+      await ensureLegacyColumnsBeforeSchema(db);
+
+      const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
+      await db.exec(schemaSql);
+
+      await migrateSchemaIfNeeded(db);
+      await reconcileRoomStatuses(db);
+
+      dbInstance = db;
+      return dbInstance;
+    } catch (error) {
+      try {
+        client.close();
+      } catch (_) {
+        // Bo qua loi khi dong client khoi tao that bai
+      }
+      rawLibsqlClient = null;
+      dbInstance = null;
+      throw error;
+    }
+  }
+
   const dbPath = resolveDbPath();
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
-  const db = await open({
+  db = await open({
     filename: dbPath,
     driver: sqlite3.Database,
   });
@@ -281,10 +489,17 @@ async function getDb() {
 }
 
 /**
- * Dong ket noi SQLite hien tai va reset singleton (huu ich cho automated tests).
+ * Dong ket noi SQLite / libSQL hien tai va reset singleton (huu ich cho automated tests va seed CLI).
  */
 async function closeDb() {
   await txQueue;
+  if (rawLibsqlClient) {
+    const toClose = rawLibsqlClient;
+    rawLibsqlClient = null;
+    dbInstance = null;
+    toClose.close();
+    return;
+  }
   if (dbInstance) {
     const toClose = dbInstance;
     dbInstance = null;
@@ -311,12 +526,35 @@ async function reconcileRoomStatuses(db) {
 }
 
 /**
- * Thuc thi callback ben trong mot transaction SQLite tuan tu hoa
+ * Thuc thi callback ben trong mot transaction tuan tu hoa
  * de tranh xung dot giao dich khi co nhieu request ghi dong thoi.
  */
 function withTransaction(fn) {
   const run = async () => {
     const db = await getDb();
+
+    if (rawLibsqlClient) {
+      const tx = await rawLibsqlClient.transaction('write');
+      try {
+        const result = await fn(wrapLibsqlExecutor(tx));
+        await tx.commit();
+        return result;
+      } catch (error) {
+        try {
+          await tx.rollback();
+        } catch (_) {
+          // Bo qua neu transaction da duoc dong truoc do
+        }
+        throw error;
+      } finally {
+        try {
+          tx.close();
+        } catch (_) {
+          // Bo qua loi dong tx
+        }
+      }
+    }
+
     await db.exec('BEGIN IMMEDIATE;');
     try {
       const result = await fn(db);
@@ -340,6 +578,7 @@ function withTransaction(fn) {
 module.exports = {
   getDb,
   closeDb,
+  isTursoEnabled,
   migrateSchemaIfNeeded,
   withTransaction,
   reconcileRoomStatuses,

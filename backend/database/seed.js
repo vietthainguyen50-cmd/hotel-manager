@@ -1,5 +1,6 @@
+require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
 const bcrypt = require('bcryptjs');
-const { getDb } = require('../src/config/db');
+const { getDb, closeDb } = require('../src/config/db');
 
 function formatDateOffset(offsetDays) {
   const now = new Date();
@@ -375,6 +376,9 @@ async function seed() {
 }
 
 seed()
+  .finally(async () => {
+    await closeDb();
+  })
   .then(() => process.exit(0))
   .catch((err) => {
     console.error('Loi khi chay seed:', err);

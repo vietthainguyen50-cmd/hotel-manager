@@ -3,7 +3,8 @@ const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const { getDb } = require('./config/db');
+const { getDb, isTursoEnabled } = require('./config/db');
+const { isCloudinaryConfigured } = require('./utils/cloudinaryUpload');
 
 const authRoutes = require('./routes/authRoutes');
 const roomRoutes = require('./routes/roomRoutes');
@@ -45,13 +46,21 @@ app.use(
   })
 );
 app.use(express.json({ limit: '1mb' }));
-app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+const UPLOADS_DIR = process.env.UPLOADS_DIR
+  ? path.resolve(process.env.UPLOADS_DIR)
+  : path.join(__dirname, '../uploads');
+app.use('/uploads', express.static(UPLOADS_DIR));
 
 // Health check
 app.get('/api/health', async (req, res, next) => {
   try {
     await getDb();
-    res.json({ status: 'ok', message: 'Hotel Manager API dang hoat dong' });
+    res.json({
+      status: 'ok',
+      message: 'Hotel Manager API dang hoat dong',
+      database: isTursoEnabled() ? 'turso' : 'sqlite',
+      uploads: isCloudinaryConfigured() ? 'cloudinary' : 'local',
+    });
   } catch (error) {
     next(error);
   }

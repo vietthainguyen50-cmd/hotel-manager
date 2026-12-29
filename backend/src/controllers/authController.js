@@ -229,11 +229,27 @@ async function updateProfile(req, res, next) {
       const rawAvatar = req.body.avatar_url;
       if (rawAvatar === null || rawAvatar === '') {
         nextAvatarUrl = null;
-      } else if (
-        typeof rawAvatar === 'string' &&
-        /^\/uploads\/avatars\/[A-Za-z0-9._-]+$/.test(rawAvatar.trim())
-      ) {
-        nextAvatarUrl = rawAvatar.trim();
+      } else if (typeof rawAvatar === 'string') {
+        const trimmedAvatar = rawAvatar.trim();
+        let isValidAvatar = /^\/uploads\/avatars\/[A-Za-z0-9._-]+$/.test(trimmedAvatar);
+        if (!isValidAvatar) {
+          try {
+            const parsed = new URL(trimmedAvatar);
+            isValidAvatar =
+              parsed.protocol === 'https:' &&
+              (parsed.hostname === 'res.cloudinary.com' ||
+                parsed.hostname.endsWith('.googleusercontent.com'));
+          } catch {
+            isValidAvatar = false;
+          }
+        }
+        if (isValidAvatar) {
+          nextAvatarUrl = trimmedAvatar;
+        } else {
+          return res.status(400).json({
+            message: 'Đường dẫn ảnh đại diện không hợp lệ.',
+          });
+        }
       } else {
         return res.status(400).json({
           message: 'Đường dẫn ảnh đại diện không hợp lệ.',

@@ -3,15 +3,20 @@
   "version": "1.0.0",
   "description": "Backend API cho Website Quan ly Khach san & Dat phong",
   "main": "src/server.js",
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "seed": "node database/seed.js",
-    "test": "node --test tests/api.test.js tests/phase2.test.js tests/phase3.test.js"
+    "test": "node --test tests/api.test.js tests/phase2.test.js tests/phase3.test.js tests/deploy-adapters.test.js"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
+    "@libsql/client": "^0.18.0",
     "bcryptjs": "^3.0.3",
+    "cloudinary": "^2.12.1",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",

@@ -136,14 +136,22 @@ npm run lint
 npm run build
 ```
 
-## Triển khai nhanh (Render + Vercel)
+## Triển khai miễn phí 0đ không mất dữ liệu (Vercel + Render Free + Turso + Cloudinary)
 
-- **Backend trên Render (Web Service):**
-  - Root Directory: `backend`, Build Command: `npm install`, Start Command: `npm start`.
-  - Biến môi trường bắt buộc: `NODE_ENV=production`, `JWT_SECRET=<chuỗi bí mật dài>`, `CLIENT_URL=https://<domain-vercel>` (có thể thêm nhiều domain cách nhau dấu phẩy).
-  - Gắn Persistent Disk (ví dụ `/var/data`) và đặt `DB_PATH=/var/data/hotel.db` để giữ dữ liệu SQLite qua các lần deploy; chạy `npm run seed` một lần trong Shell để tạo tài khoản quản trị ban đầu.
-  - Cấu hình thêm `SMTP_*` (gửi mail thật) và `VIETQR_*` + `PAYMENT_WEBHOOK_SECRET` (kết nối SePay/PayOS), đồng thời đặt `ENABLE_WEBHOOK_SIMULATOR=false`.
-  - Lưu ý: nếu triển khai không có Persistent Disk, nên chuyển lưu trữ ảnh `/uploads` sang dịch vụ cloud (ví dụ Cloudinary / S3).
-- **Frontend trên Vercel:**
-  - Root Directory: `frontend`, Framework Preset: `Vite`, Output Directory: `dist`.
-  - Biến môi trường: `VITE_API_URL=https://<domain-render>/api`.
+Gói Render Free sẽ xóa ổ đĩa cục bộ mỗi khi restart/redeploy. Dự án đã tích hợp sẵn **Turso (SQLite trên Cloud)** và **Cloudinary (lưu trữ ảnh trên Cloud)** để giữ toàn bộ dữ liệu và ảnh bền vững mà không cần thẻ tín dụng:
+
+1. **Tạo Database Turso (turso.tech):**
+   - Tạo database mới (ví dụ `aurora-hotel`), lấy `TURSO_DATABASE_URL` (`libsql://...`) và `TURSO_AUTH_TOKEN`.
+   - Khởi tạo dữ liệu mẫu từ máy local (chỉ cần chạy 1 lần): đặt tạm 2 biến trên vào `backend/.env` rồi chạy `cd backend && npm run seed`.
+2. **Tạo tài khoản Cloudinary (cloudinary.com):**
+   - Lấy `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` từ Dashboard.
+3. **Backend trên Render Free (Web Service):**
+   - Root Directory: `backend`, Build Command: `npm install`, Start Command: `npm start`, Health Check Path: `/api/health`.
+   - Biến môi trường bắt buộc: `NODE_ENV=production`, `JWT_SECRET=<chuỗi bí mật dài >= 32 ký tự>`, `CLIENT_URL=https://<domain-vercel>`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`.
+   - Khuyến nghị thêm: `ENABLE_WEBHOOK_SIMULATOR=false`, cùng `SMTP_*` / `VIETQR_*` / `PAYMENT_WEBHOOK_SECRET` / `GEMINI_API_KEY` / `GOOGLE_CLIENT_ID` nếu sử dụng.
+   - Kiểm tra `GET https://<domain-render>/api/health` thấy `"database": "turso"` và `"uploads": "cloudinary"`.
+4. **Frontend trên Vercel:**
+   - Root Directory: `frontend`, Framework Preset: `Vite`, Output Directory: `dist` (đã có sẵn `frontend/vercel.json` xử lý SPA rewrite).
+   - Biến môi trường: `VITE_API_URL=https://<domain-render>/api` (và `VITE_GOOGLE_CLIENT_ID` nếu bật đăng nhập Google).
+
+> **Lưu ý:** Khi chạy local không đặt `TURSO_DATABASE_URL` / `CLOUDINARY_*`, backend vẫn tự động dùng `hotel.db` và thư mục `backend/uploads/` bình thường. Nếu dùng Render Disk / Railway Volume thay vì Cloudinary, bạn có thể đặt `DB_PATH` và `UPLOADS_DIR` trỏ vào đường dẫn ổ đĩa bền vững.

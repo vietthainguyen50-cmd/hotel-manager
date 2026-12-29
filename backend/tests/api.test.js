@@ -11,6 +11,7 @@ const TEMP_DB_PATH = path.join(
   `hotel-manager-test-${process.pid}-${Date.now()}.db`
 );
 process.env.DB_PATH = TEMP_DB_PATH;
+process.env.TURSO_DATABASE_URL = '';
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key';
 process.env.GEMINI_API_KEY = '';

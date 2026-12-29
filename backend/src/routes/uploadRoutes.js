@@ -3,11 +3,18 @@ const path = require('path');
 const express = require('express');
 const multer = require('multer');
 const { authenticateToken, authorizeRoles } = require('../middlewares/authMiddleware');
+const {
+  isCloudinaryConfigured,
+  uploadBufferToCloudinary,
+} = require('../utils/cloudinaryUpload');
 
 const router = express.Router();
 
-const ROOM_TYPE_UPLOAD_DIR = path.resolve(__dirname, '../../uploads/room-types');
-const AVATAR_UPLOAD_DIR = path.resolve(__dirname, '../../uploads/avatars');
+const BASE_UPLOADS_DIR = process.env.UPLOADS_DIR
+  ? path.resolve(process.env.UPLOADS_DIR)
+  : path.resolve(__dirname, '../../uploads');
+const ROOM_TYPE_UPLOAD_DIR = path.join(BASE_UPLOADS_DIR, 'room-types');
+const AVATAR_UPLOAD_DIR = path.join(BASE_UPLOADS_DIR, 'avatars');
 fs.mkdirSync(ROOM_TYPE_UPLOAD_DIR, { recursive: true });
 fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
 
@@ -20,6 +27,15 @@ const ALLOWED_MIME_EXT = {
 };
 
 const ALLOWED_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif']);
+
+function imageFileFilter(req, file, cb) {
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (Object.hasOwn(ALLOWED_MIME_EXT, file.mimetype) && ALLOWED_EXTENSIONS.has(ext)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Chỉ chấp nhận tệp ảnh định dạng JPG, PNG, WebP hoặc GIF.'));
+  }
+}
 
 function createImageUploader(uploadDir, buildFilename, maxFiles = 1) {
   const storage = multer.diskStorage({
@@ -36,20 +52,22 @@ function createImageUploader(uploadDir, buildFilename, maxFiles = 1) {
   return multer({
     storage,
     limits: { fileSize: 5 * 1024 * 1024, files: maxFiles },
-    fileFilter: (req, file, cb) => {
-      const ext = path.extname(file.originalname || '').toLowerCase();
-      if (Object.hasOwn(ALLOWED_MIME_EXT, file.mimetype) && ALLOWED_EXTENSIONS.has(ext)) {
-        cb(null, true);
-      } else {
-        cb(new Error('Chỉ chấp nhận tệp ảnh định dạng JPG, PNG, WebP hoặc GIF.'));
-      }
-    },
+    fileFilter: imageFileFilter,
   });
 }
 
-function handleMultipleImagesUpload(uploader, fieldName = 'images', maxCount = 6) {
-  const middleware = uploader.array(fieldName, maxCount);
+function createMemoryImageUploader(maxFiles = 1) {
+  return multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024, files: maxFiles },
+    fileFilter: imageFileFilter,
+  });
+}
+
+function handleMultipleImagesUpload(diskUploader, memoryUploader, fieldName = 'images', maxCount = 6) {
   return (req, res, next) => {
+    const activeUploader = isCloudinaryConfigured() ? memoryUploader : diskUploader;
+    const middleware = activeUploader.array(fieldName, maxCount);
     middleware(req, res, (err) => {
       if (!err) return next();
       if (err instanceof multer.MulterError) {
@@ -71,9 +89,10 @@ function handleMultipleImagesUpload(uploader, fieldName = 'images', maxCount = 6
   };
 }
 
-function handleSingleImageUpload(uploader) {
-  const middleware = uploader.single('image');
+function handleSingleImageUpload(diskUploader, memoryUploader) {
   return (req, res, next) => {
+    const activeUploader = isCloudinaryConfigured() ? memoryUploader : diskUploader;
+    const middleware = activeUploader.single('image');
     middleware(req, res, (err) => {
       if (!err) return next();
       if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
@@ -92,17 +111,20 @@ const roomTypeUpload = createImageUploader(
   ROOM_TYPE_UPLOAD_DIR,
   (req, ext) => `room-type-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`
 );
+const roomTypeMemoryUpload = createMemoryImageUploader(1);
 
 const roomTypeGalleryUpload = createImageUploader(
   ROOM_TYPE_UPLOAD_DIR,
   (req, ext) => `room-type-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`,
   6
 );
+const roomTypeGalleryMemoryUpload = createMemoryImageUploader(6);
 
 const avatarUpload = createImageUploader(
   AVATAR_UPLOAD_DIR,
   (req, ext) => `avatar-${req.user.id}-${Date.now()}${ext}`
 );
+const avatarMemoryUpload = createMemoryImageUploader(1);
 
 /**
  * POST /api/upload/room-type-image (chi admin)
@@ -111,14 +133,22 @@ router.post(
   '/room-type-image',
   authenticateToken,
   authorizeRoles('admin'),
-  handleSingleImageUpload(roomTypeUpload),
-  (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ message: 'Vui lòng chọn tệp ảnh để tải lên.' });
+  handleSingleImageUpload(roomTypeUpload, roomTypeMemoryUpload),
+  async (req, res, next) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: 'Vui lòng chọn tệp ảnh để tải lên.' });
+      }
+      if (isCloudinaryConfigured()) {
+        const imageUrl = await uploadBufferToCloudinary(req.file.buffer, 'room-types');
+        return res.status(201).json({ image_url: imageUrl });
+      }
+      return res.status(201).json({
+        image_url: `/uploads/room-types/${req.file.filename}`,
+      });
+    } catch (error) {
+      return next(error);
     }
-    return res.status(201).json({
-      image_url: `/uploads/room-types/${req.file.filename}`,
-    });
   }
 );
 
@@ -129,14 +159,24 @@ router.post(
   '/room-type-gallery',
   authenticateToken,
   authorizeRoles('admin'),
-  handleMultipleImagesUpload(roomTypeGalleryUpload, 'images', 6),
-  (req, res) => {
-    if (!req.files || req.files.length === 0) {
-      return res.status(400).json({ message: 'Vui lòng chọn ít nhất một tệp ảnh để tải lên.' });
+  handleMultipleImagesUpload(roomTypeGalleryUpload, roomTypeGalleryMemoryUpload, 'images', 6),
+  async (req, res, next) => {
+    try {
+      if (!req.files || req.files.length === 0) {
+        return res.status(400).json({ message: 'Vui lòng chọn ít nhất một tệp ảnh để tải lên.' });
+      }
+      if (isCloudinaryConfigured()) {
+        const imageUrls = await Promise.all(
+          req.files.map((file) => uploadBufferToCloudinary(file.buffer, 'room-types'))
+        );
+        return res.status(201).json({ image_urls: imageUrls });
+      }
+      return res.status(201).json({
+        image_urls: req.files.map((file) => `/uploads/room-types/${file.filename}`),
+      });
+    } catch (error) {
+      return next(error);
     }
-    return res.status(201).json({
-      image_urls: req.files.map((file) => `/uploads/room-types/${file.filename}`),
-    });
   }
 );
 
@@ -146,14 +186,22 @@ router.post(
 router.post(
   '/avatar',
   authenticateToken,
-  handleSingleImageUpload(avatarUpload),
-  (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ message: 'Vui lòng chọn tệp ảnh để tải lên.' });
+  handleSingleImageUpload(avatarUpload, avatarMemoryUpload),
+  async (req, res, next) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: 'Vui lòng chọn tệp ảnh để tải lên.' });
+      }
+      if (isCloudinaryConfigured()) {
+        const imageUrl = await uploadBufferToCloudinary(req.file.buffer, 'avatars');
+        return res.status(201).json({ image_url: imageUrl });
+      }
+      return res.status(201).json({
+        image_url: `/uploads/avatars/${req.file.filename}`,
+      });
+    } catch (error) {
+      return next(error);
     }
-    return res.status(201).json({
-      image_url: `/uploads/avatars/${req.file.filename}`,
-    });
   }
 );
 
