@@ -51,6 +51,28 @@ function isBrevoConfigured() {
   return Boolean(String(process.env.BREVO_API_KEY || '').trim() && getBrevoSender());
 }
 
+function getGasWebhookConfig() {
+  const url = String(process.env.GAS_EMAIL_WEBHOOK_URL || '').trim();
+  if (!url) return null;
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  return {
+    url,
+    host: parsed.hostname,
+    secret: String(process.env.GAS_EMAIL_SECRET || '').trim(),
+    senderName: String(process.env.GAS_SENDER_NAME || '').trim() || 'Aurora Hotel',
+  };
+}
+
+function isGasConfigured() {
+  return Boolean(getGasWebhookConfig());
+}
+
 function isResendConfigured() {
   return Boolean(String(process.env.RESEND_API_KEY || '').trim());
 }
@@ -65,6 +87,7 @@ function isRawSmtpConfigured() {
 
 function getActiveEmailMode() {
   if (isBrevoConfigured()) return 'brevo';
+  if (isGasConfigured()) return 'gas';
   if (isResendConfigured()) return 'resend';
   if (isRawSmtpConfigured()) return 'smtp';
   return 'console_preview';
@@ -96,6 +119,19 @@ function getSmtpStatus() {
       secure: true,
       from: `${sender.name} <${sender.email}>`,
       user_masked: maskEmail(sender.email),
+    };
+  }
+  if (mode === 'gas') {
+    const gas = getGasWebhookConfig();
+    return {
+      configured: true,
+      mode: 'gas',
+      provider: 'Google Apps Script',
+      host: gas.host,
+      port: 443,
+      secure: true,
+      from: `${gas.senderName} <Google Apps Script>`,
+      user_masked: maskEmail(process.env.GAS_SENDER_EMAIL || process.env.SMTP_USER) || 'Apps Script',
     };
   }
   if (mode === 'resend') {
@@ -290,6 +326,60 @@ async function sendViaBrevo({ to, subject, text, html }) {
   return { delivered: true, mode: 'brevo', messageId: parsed?.messageId || null };
 }
 
+async function sendViaGas({ to, subject, text, html }) {
+  const gas = getGasWebhookConfig();
+  if (!gas) {
+    throw new Error('Google Apps Script webhook URL is missing or invalid.');
+  }
+
+  const payload = {
+    to: String(to).trim(),
+    subject,
+    text,
+    html,
+    senderName: gas.senderName,
+  };
+  if (gas.secret) {
+    payload.secret = gas.secret;
+  }
+
+  const response = await fetch(gas.url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+    redirect: 'follow',
+    signal: AbortSignal.timeout(20000),
+  });
+
+  const bodyText = await response.text();
+  let parsed = null;
+  try {
+    parsed = bodyText ? JSON.parse(bodyText) : null;
+  } catch {
+    parsed = null;
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      parsed?.error || parsed?.message || `Google Apps Script error (${response.status}): ${bodyText.slice(0, 200)}`
+    );
+  }
+
+  if (!parsed) {
+    throw new Error(
+      'Google Apps Script trả về dữ liệu không hợp lệ (hãy kiểm tra lại Deploy Web App đã chọn quyền truy cập "Anyone / Bất kỳ ai" chưa).'
+    );
+  }
+
+  if (parsed.ok !== true) {
+    throw new Error(parsed.error || 'Google Apps Script từ chối gửi email.');
+  }
+
+  return { delivered: true, mode: 'gas', messageId: parsed.messageId || `gas-${Date.now()}` };
+}
+
 async function sendViaResend({ to, subject, text, html }) {
   const apiKey = String(process.env.RESEND_API_KEY || '').trim();
   const response = await fetch('https://api.resend.com/emails', {
@@ -341,6 +431,9 @@ async function sendEmail({ to, subject, text, html, previewTag, allowTestSkip = 
   try {
     if (mode === 'brevo') {
       return await sendViaBrevo({ to, subject, text, html });
+    }
+    if (mode === 'gas') {
+      return await sendViaGas({ to, subject, text, html });
     }
     if (mode === 'resend') {
       return await sendViaResend({ to, subject, text, html });
@@ -562,7 +655,7 @@ async function sendTestEmail({ to }) {
       delivered: false,
       mode: 'console_preview',
       error:
-        'Chưa cấu hình dịch vụ email (BREVO_API_KEY / RESEND_API_KEY hoặc SMTP_HOST, SMTP_USER, SMTP_PASS).',
+        'Chưa cấu hình dịch vụ email (BREVO_API_KEY / GAS_EMAIL_WEBHOOK_URL / RESEND_API_KEY hoặc SMTP_HOST, SMTP_USER, SMTP_PASS).',
     };
   }
 

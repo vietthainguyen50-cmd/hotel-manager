@@ -214,11 +214,15 @@ describe('Deploy adapters (libSQL/Turso, Cloudinary config, avatar URL validatio
     }
   });
 
-  it('5. prioritizes email provider status: brevo > resend > smtp without leaking keys', () => {
+  it('5. prioritizes email provider status: brevo > gas > resend > smtp without leaking keys', () => {
     const keys = [
       'BREVO_API_KEY',
       'BREVO_SENDER_EMAIL',
       'BREVO_SENDER_NAME',
+      'GAS_EMAIL_WEBHOOK_URL',
+      'GAS_EMAIL_SECRET',
+      'GAS_SENDER_NAME',
+      'GAS_SENDER_EMAIL',
       'RESEND_API_KEY',
       'RESEND_FROM',
       'SMTP_HOST',
@@ -243,6 +247,19 @@ describe('Deploy adapters (libSQL/Turso, Cloudinary config, avatar URL validatio
       assert.equal(resendStatus.host, 'api.resend.com');
       assert.equal(resendStatus.port, 443);
       assert.ok(!JSON.stringify(resendStatus).includes('re_test_secret'));
+
+      // Invalid non-https GAS URL should be ignored
+      process.env.GAS_EMAIL_WEBHOOK_URL = 'http://script.google.com/macros/s/fake-id/exec';
+      assert.equal(getSmtpStatus().mode, 'resend');
+
+      process.env.GAS_EMAIL_WEBHOOK_URL = 'https://script.google.com/macros/s/fake-id/exec';
+      process.env.GAS_EMAIL_SECRET = 'gas_secret_value';
+      const gasStatus = getSmtpStatus();
+      assert.equal(gasStatus.mode, 'gas');
+      assert.equal(gasStatus.host, 'script.google.com');
+      assert.equal(gasStatus.port, 443);
+      assert.ok(!JSON.stringify(gasStatus).includes('fake-id'));
+      assert.ok(!JSON.stringify(gasStatus).includes('gas_secret_value'));
 
       process.env.BREVO_API_KEY = 'xkeysib_test_secret';
       process.env.BREVO_SENDER_EMAIL = 'sender@gmail.com';

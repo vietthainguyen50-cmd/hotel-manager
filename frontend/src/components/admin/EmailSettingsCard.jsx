@@ -93,7 +93,7 @@ export default function EmailSettingsCard() {
                 >
                   {configured && <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
                   <span>
-                    {configured ? 'Đã kết nối SMTP' : 'Chế độ preview (chưa cấu hình)'}
+                    {configured ? `Đã kết nối ${status.provider || 'SMTP'}` : 'Chế độ preview (chưa cấu hình)'}
                   </span>
                 </span>
               )}
