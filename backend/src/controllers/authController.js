@@ -1,4 +1,6 @@
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { getDb, withTransaction } = require('../config/db');
@@ -9,6 +11,35 @@ const {
   sendPasswordResetEmail,
 } = require('../utils/emailService');
 const googleAuth = require('../utils/googleAuth');
+
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 128;
+
+function validateNewPassword(password, label = 'Mật khẩu') {
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return `${label} phải có ít nhất ${MIN_PASSWORD_LENGTH} ký tự.`;
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return `${label} không được vượt quá ${MAX_PASSWORD_LENGTH} ký tự.`;
+  }
+  return null;
+}
+
+function getAvatarUploadDir() {
+  return process.env.UPLOADS_DIR
+    ? path.resolve(process.env.UPLOADS_DIR, 'avatars')
+    : path.resolve(__dirname, '../../uploads/avatars');
+}
+
+function removeOldLocalAvatar(userId, oldAvatarUrl, nextAvatarUrl) {
+  if (!oldAvatarUrl || oldAvatarUrl === nextAvatarUrl) return;
+  if (typeof oldAvatarUrl !== 'string' || !oldAvatarUrl.startsWith('/uploads/avatars/')) return;
+  const filename = path.basename(oldAvatarUrl);
+  const ownedPattern = new RegExp(`^avatar-${userId}-\\d+\\.(jpg|png|webp|gif)$`);
+  if (!ownedPattern.test(filename)) return;
+  const targetPath = path.join(getAvatarUploadDir(), filename);
+  fs.promises.unlink(targetPath).catch(() => {});
+}
 
 function sha256Hex(raw) {
   return crypto.createHash('sha256').update(String(raw)).digest('hex');
@@ -28,7 +59,12 @@ function toSqliteUtcDateTime(date) {
 
 function signToken(user) {
   return jwt.sign(
-    { id: user.id, email: user.email, role: user.role },
+    {
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      tv: Number(user.token_version ?? 0),
+    },
     JWT_SECRET,
     { expiresIn: '7d' }
   );
@@ -97,10 +133,9 @@ async function register(req, res, next) {
       return res.status(400).json({ message: 'Địa chỉ email không hợp lệ.' });
     }
 
-    if (password.length < 6) {
-      return res.status(400).json({
-        message: 'Mật khẩu phải có ít nhất 6 ký tự.',
-      });
+    const passwordError = validateNewPassword(password, 'Mật khẩu');
+    if (passwordError) {
+      return res.status(400).json({ message: passwordError });
     }
 
     const db = await getDb();
@@ -119,7 +154,7 @@ async function register(req, res, next) {
     );
 
     const newUser = await db.get(
-      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
+      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, token_version, avatar_url, created_at FROM users WHERE id = ?',
       [result.lastID]
     );
 
@@ -155,6 +190,12 @@ async function login(req, res, next) {
     if (!email || !password) {
       return res.status(400).json({
         message: 'Vui lòng nhập email và mật khẩu.',
+      });
+    }
+
+    if (password.length > MAX_PASSWORD_LENGTH) {
+      return res.status(401).json({
+        message: 'Email hoặc mật khẩu không chính xác.',
       });
     }
 
@@ -258,13 +299,18 @@ async function updateProfile(req, res, next) {
     }
 
     const db = await getDb();
+    const oldAvatarUrl = req.user.avatar_url || null;
     await db.run(
       'UPDATE users SET full_name = ?, phone = ?, avatar_url = ? WHERE id = ?',
       [fullName, phone || null, nextAvatarUrl, req.user.id]
     );
 
+    if (hasAvatar && oldAvatarUrl !== nextAvatarUrl) {
+      removeOldLocalAvatar(req.user.id, oldAvatarUrl, nextAvatarUrl);
+    }
+
     const updatedUser = await db.get(
-      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
+      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, token_version, avatar_url, created_at FROM users WHERE id = ?',
       [req.user.id]
     );
 
@@ -289,10 +335,9 @@ async function changePassword(req, res, next) {
       return res.status(400).json({ message: 'Vui lòng nhập mật khẩu hiện tại.' });
     }
 
-    if (newPassword.length < 6) {
-      return res.status(400).json({
-        message: 'Mật khẩu mới phải có ít nhất 6 ký tự.',
-      });
+    const newPasswordError = validateNewPassword(newPassword, 'Mật khẩu mới');
+    if (newPasswordError) {
+      return res.status(400).json({ message: newPasswordError });
     }
 
     const db = await getDb();
@@ -312,12 +357,20 @@ async function changePassword(req, res, next) {
     }
 
     const newHash = await bcrypt.hash(newPassword, 10);
-    await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [
-      newHash,
-      req.user.id,
-    ]);
+    await db.run(
+      'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?',
+      [newHash, req.user.id]
+    );
 
-    return res.json({ message: 'Đổi mật khẩu thành công' });
+    const updatedUser = await db.get(
+      'SELECT id, email, role, token_version FROM users WHERE id = ?',
+      [req.user.id]
+    );
+
+    return res.json({
+      message: 'Đổi mật khẩu thành công',
+      token: signToken(updatedUser),
+    });
   } catch (error) {
     return next(error);
   }
@@ -376,6 +429,22 @@ async function forgotPassword(req, res, next) {
 }
 
 /**
+ * POST /api/auth/logout
+ */
+async function logout(req, res, next) {
+  try {
+    const db = await getDb();
+    await db.run(
+      'UPDATE users SET token_version = token_version + 1 WHERE id = ?',
+      [req.user.id]
+    );
+    return res.json({ message: 'Đăng xuất thành công.' });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+/**
  * POST /api/auth/reset-password
  */
 async function resetPassword(req, res, next) {
@@ -387,10 +456,9 @@ async function resetPassword(req, res, next) {
       return res.status(400).json({ message: 'Mã đặt lại mật khẩu không hợp lệ.' });
     }
 
-    if (newPassword.length < 6) {
-      return res.status(400).json({
-        message: 'Mật khẩu mới phải có ít nhất 6 ký tự.',
-      });
+    const newPasswordError = validateNewPassword(newPassword, 'Mật khẩu mới');
+    if (newPasswordError) {
+      return res.status(400).json({ message: newPasswordError });
     }
 
     const tokenHash = sha256Hex(token);
@@ -413,10 +481,10 @@ async function resetPassword(req, res, next) {
         throw err;
       }
 
-      await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [
-        newHash,
-        resetRecord.user_id,
-      ]);
+      await db.run(
+        'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?',
+        [newHash, resetRecord.user_id]
+      );
 
       await db.run(
         `UPDATE password_reset_tokens
@@ -580,13 +648,13 @@ async function googleLogin(req, res, next) {
 
     const user = await withTransaction(async (db) => {
       let existing = await db.get(
-        'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE google_id = ?',
+        'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, token_version, avatar_url, created_at FROM users WHERE google_id = ?',
         [verified.googleId]
       );
 
       if (!existing) {
         existing = await db.get(
-          'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE LOWER(email) = ?',
+          'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, token_version, avatar_url, created_at FROM users WHERE LOWER(email) = ?',
           [verified.email]
         );
       }
@@ -608,7 +676,7 @@ async function googleLogin(req, res, next) {
         );
 
         return db.get(
-          'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
+          'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, token_version, avatar_url, created_at FROM users WHERE id = ?',
           [existing.id]
         );
       }
@@ -628,7 +696,7 @@ async function googleLogin(req, res, next) {
       );
 
       return db.get(
-        'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
+        'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, token_version, avatar_url, created_at FROM users WHERE id = ?',
         [result.lastID]
       );
     });
@@ -650,6 +718,7 @@ async function googleLogin(req, res, next) {
 module.exports = {
   register,
   login,
+  logout,
   getGoogleConfig,
   googleLogin,
   getMe,

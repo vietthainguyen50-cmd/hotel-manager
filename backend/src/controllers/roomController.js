@@ -26,6 +26,20 @@ function parseAmenities(raw) {
   return [];
 }
 
+function isSafeRoomImageUrl(url) {
+  const trimmed = String(url || '').trim();
+  if (!trimmed) return true;
+  if (/^\/uploads\/room-types\/[A-Za-z0-9._-]+$/.test(trimmed)) {
+    return !trimmed.includes('..');
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 function parseGalleryImages(raw) {
   let items = [];
   if (Array.isArray(raw)) {
@@ -149,12 +163,19 @@ async function createRoomType(req, res, next) {
     const basePrice = Number(req.body.base_price);
     const capacity = Number(req.body.capacity);
     const imageUrl = String(req.body.image_url || '').trim();
-    const galleryImagesJson = JSON.stringify(parseGalleryImages(req.body.gallery_images));
+    const galleryImages = parseGalleryImages(req.body.gallery_images);
     const amenitiesJson = JSON.stringify(parseAmenities(req.body.amenities));
 
     if (!name) {
       return res.status(400).json({ message: 'Vui lòng nhập tên loại phòng.' });
     }
+    if (!isSafeRoomImageUrl(imageUrl) || galleryImages.some((url) => !isSafeRoomImageUrl(url))) {
+      return res.status(400).json({
+        message:
+          'Đường dẫn ảnh loại phòng không hợp lệ (chỉ hỗ trợ HTTPS hoặc ảnh tải lên hệ thống).',
+      });
+    }
+    const galleryImagesJson = JSON.stringify(galleryImages);
     if (!Number.isFinite(basePrice) || basePrice < 0) {
       return res.status(400).json({ message: 'Giá cơ bản phải là số không âm.' });
     }
@@ -201,12 +222,23 @@ async function updateRoomType(req, res, next) {
     const capacity = Number(req.body.capacity);
     const imageUrl = String(req.body.image_url || '').trim();
     const amenitiesJson = JSON.stringify(parseAmenities(req.body.amenities));
+    const hasGalleryImages = Object.hasOwn(req.body, 'gallery_images');
+    const parsedGalleryImages = hasGalleryImages ? parseGalleryImages(req.body.gallery_images) : [];
 
     if (!Number.isInteger(typeId) || typeId < 1) {
       return res.status(400).json({ message: 'Mã loại phòng không hợp lệ.' });
     }
     if (!name) {
       return res.status(400).json({ message: 'Vui lòng nhập tên loại phòng.' });
+    }
+    if (
+      !isSafeRoomImageUrl(imageUrl) ||
+      (hasGalleryImages && parsedGalleryImages.some((url) => !isSafeRoomImageUrl(url)))
+    ) {
+      return res.status(400).json({
+        message:
+          'Đường dẫn ảnh loại phòng không hợp lệ (chỉ hỗ trợ HTTPS hoặc ảnh tải lên hệ thống).',
+      });
     }
     if (!Number.isFinite(basePrice) || basePrice < 0) {
       return res.status(400).json({ message: 'Giá cơ bản phải là số không âm.' });
@@ -232,8 +264,8 @@ async function updateRoomType(req, res, next) {
       return res.status(409).json({ message: `Loại phòng "${name}" đã tồn tại.` });
     }
 
-    const galleryImagesJson = Object.hasOwn(req.body, 'gallery_images')
-      ? JSON.stringify(parseGalleryImages(req.body.gallery_images))
+    const galleryImagesJson = hasGalleryImages
+      ? JSON.stringify(parsedGalleryImages)
       : existing.gallery_images || '[]';
 
     await db.run(

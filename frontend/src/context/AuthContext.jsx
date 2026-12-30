@@ -84,10 +84,26 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
+    const currentToken = localStorage.getItem('hotel_token');
+    if (currentToken) {
+      api
+        .post(
+          '/auth/logout',
+          {},
+          { headers: { Authorization: `Bearer ${currentToken}` } }
+        )
+        .catch(() => {});
+    }
     localStorage.removeItem('hotel_token');
     localStorage.removeItem('hotel_user');
     setToken(null);
     setUser(null);
+  };
+
+  const updateToken = (newToken) => {
+    if (!newToken) return;
+    localStorage.setItem('hotel_token', newToken);
+    setToken(newToken);
   };
 
   const updateUser = (updatedUser) => {
@@ -109,6 +125,7 @@ export function AuthProvider({ children }) {
         loginWithGoogle,
         register,
         logout,
+        updateToken,
         updateUser,
       }}
     >

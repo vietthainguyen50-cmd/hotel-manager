@@ -223,6 +223,7 @@ async function ensureLegacyColumnsBeforeSchema(db) {
   await addColumnIfMissing(db, 'vouchers', 'max_uses_per_user', 'INTEGER');
   await addColumnIfMissing(db, 'users', 'email_verified', 'INTEGER NOT NULL DEFAULT 0');
   await addColumnIfMissing(db, 'users', 'google_id', 'TEXT');
+  await addColumnIfMissing(db, 'users', 'token_version', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 /**

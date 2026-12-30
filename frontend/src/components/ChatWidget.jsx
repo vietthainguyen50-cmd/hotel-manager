@@ -30,7 +30,7 @@ function isSafeInternalPath(href) {
   for (let i = 0; i < trimmed.length; i += 1) {
     if (trimmed.charCodeAt(i) <= 31) return false;
   }
-  return trimmed.startsWith('/rooms/') || trimmed.startsWith('/');
+  return /^\/rooms\/\d+(?:\?[^\s#]*)?$/.test(trimmed);
 }
 
 function renderInlineFormatting(text, { allowLinks = false, onLinkClick } = {}) {

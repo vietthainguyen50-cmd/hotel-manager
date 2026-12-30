@@ -1,8 +1,13 @@
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const multer = require('multer');
 const { authenticateToken, authorizeRoles } = require('../middlewares/authMiddleware');
+const {
+  avatarUploadRateLimiter,
+  adminUploadRateLimiter,
+} = require('../middlewares/rateLimitMiddleware');
 const {
   isCloudinaryConfigured,
   uploadBufferToCloudinary,
@@ -10,13 +15,22 @@ const {
 
 const router = express.Router();
 
-const BASE_UPLOADS_DIR = process.env.UPLOADS_DIR
-  ? path.resolve(process.env.UPLOADS_DIR)
-  : path.resolve(__dirname, '../../uploads');
-const ROOM_TYPE_UPLOAD_DIR = path.join(BASE_UPLOADS_DIR, 'room-types');
-const AVATAR_UPLOAD_DIR = path.join(BASE_UPLOADS_DIR, 'avatars');
-fs.mkdirSync(ROOM_TYPE_UPLOAD_DIR, { recursive: true });
-fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
+function getBaseUploadsDir() {
+  return process.env.UPLOADS_DIR
+    ? path.resolve(process.env.UPLOADS_DIR)
+    : path.resolve(__dirname, '../../uploads');
+}
+
+function getRoomTypeUploadDir() {
+  return path.join(getBaseUploadsDir(), 'room-types');
+}
+
+function getAvatarUploadDir() {
+  return path.join(getBaseUploadsDir(), 'avatars');
+}
+
+fs.mkdirSync(getRoomTypeUploadDir(), { recursive: true });
+fs.mkdirSync(getAvatarUploadDir(), { recursive: true });
 
 const ALLOWED_MIME_EXT = {
   'image/jpeg': '.jpg',
@@ -37,23 +51,54 @@ function imageFileFilter(req, file, cb) {
   }
 }
 
-function createImageUploader(uploadDir, buildFilename, maxFiles = 1) {
-  const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-      fs.mkdirSync(uploadDir, { recursive: true });
-      cb(null, uploadDir);
-    },
-    filename: (req, file, cb) => {
-      const ext = ALLOWED_MIME_EXT[file.mimetype] || '.jpg';
-      cb(null, buildFilename(req, ext));
-    },
-  });
+/**
+ * Kiem tra magic bytes thuc te cua file anh de ngan gia mao duoi file / mimetype.
+ */
+function detectImageExtension(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) {
+    return null;
+  }
 
-  return multer({
-    storage,
-    limits: { fileSize: 5 * 1024 * 1024, files: maxFiles },
-    fileFilter: imageFileFilter,
-  });
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return '.jpg';
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return '.png';
+  }
+
+  // GIF: GIF87a or GIF89a
+  if (
+    buffer[0] === 0x47 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x38 &&
+    (buffer[4] === 0x37 || buffer[4] === 0x39) &&
+    buffer[5] === 0x61
+  ) {
+    return '.gif';
+  }
+
+  // WebP: RIFF....WEBP
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return '.webp';
+  }
+
+  return null;
 }
 
 function createMemoryImageUploader(maxFiles = 1) {
@@ -64,10 +109,9 @@ function createMemoryImageUploader(maxFiles = 1) {
   });
 }
 
-function handleMultipleImagesUpload(diskUploader, memoryUploader, fieldName = 'images', maxCount = 6) {
+function handleMultipleImagesUpload(memoryUploader, fieldName = 'images', maxCount = 6) {
   return (req, res, next) => {
-    const activeUploader = isCloudinaryConfigured() ? memoryUploader : diskUploader;
-    const middleware = activeUploader.array(fieldName, maxCount);
+    const middleware = memoryUploader.array(fieldName, maxCount);
     middleware(req, res, (err) => {
       if (!err) return next();
       if (err instanceof multer.MulterError) {
@@ -89,10 +133,9 @@ function handleMultipleImagesUpload(diskUploader, memoryUploader, fieldName = 'i
   };
 }
 
-function handleSingleImageUpload(diskUploader, memoryUploader) {
+function handleSingleImageUpload(memoryUploader) {
   return (req, res, next) => {
-    const activeUploader = isCloudinaryConfigured() ? memoryUploader : diskUploader;
-    const middleware = activeUploader.single('image');
+    const middleware = memoryUploader.single('image');
     middleware(req, res, (err) => {
       if (!err) return next();
       if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
@@ -107,23 +150,18 @@ function handleSingleImageUpload(diskUploader, memoryUploader) {
   };
 }
 
-const roomTypeUpload = createImageUploader(
-  ROOM_TYPE_UPLOAD_DIR,
-  (req, ext) => `room-type-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`
-);
+async function persistValidatedImage(file, folder, filename) {
+  if (isCloudinaryConfigured()) {
+    return uploadBufferToCloudinary(file.buffer, folder);
+  }
+  const targetDir = folder === 'avatars' ? getAvatarUploadDir() : getRoomTypeUploadDir();
+  fs.mkdirSync(targetDir, { recursive: true });
+  await fs.promises.writeFile(path.join(targetDir, filename), file.buffer);
+  return `/uploads/${folder}/${filename}`;
+}
+
 const roomTypeMemoryUpload = createMemoryImageUploader(1);
-
-const roomTypeGalleryUpload = createImageUploader(
-  ROOM_TYPE_UPLOAD_DIR,
-  (req, ext) => `room-type-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`,
-  6
-);
 const roomTypeGalleryMemoryUpload = createMemoryImageUploader(6);
-
-const avatarUpload = createImageUploader(
-  AVATAR_UPLOAD_DIR,
-  (req, ext) => `avatar-${req.user.id}-${Date.now()}${ext}`
-);
 const avatarMemoryUpload = createMemoryImageUploader(1);
 
 /**
@@ -133,19 +171,22 @@ router.post(
   '/room-type-image',
   authenticateToken,
   authorizeRoles('admin'),
-  handleSingleImageUpload(roomTypeUpload, roomTypeMemoryUpload),
+  adminUploadRateLimiter,
+  handleSingleImageUpload(roomTypeMemoryUpload),
   async (req, res, next) => {
     try {
       if (!req.file) {
         return res.status(400).json({ message: 'Vui lòng chọn tệp ảnh để tải lên.' });
       }
-      if (isCloudinaryConfigured()) {
-        const imageUrl = await uploadBufferToCloudinary(req.file.buffer, 'room-types');
-        return res.status(201).json({ image_url: imageUrl });
+      const ext = detectImageExtension(req.file.buffer);
+      if (!ext) {
+        return res.status(400).json({
+          message: 'Nội dung tệp ảnh không hợp lệ hoặc bị giả mạo định dạng.',
+        });
       }
-      return res.status(201).json({
-        image_url: `/uploads/room-types/${req.file.filename}`,
-      });
+      const filename = `room-type-${Date.now()}-${crypto.randomInt(100000, 999999)}${ext}`;
+      const imageUrl = await persistValidatedImage(req.file, 'room-types', filename);
+      return res.status(201).json({ image_url: imageUrl });
     } catch (error) {
       return next(error);
     }
@@ -159,21 +200,30 @@ router.post(
   '/room-type-gallery',
   authenticateToken,
   authorizeRoles('admin'),
-  handleMultipleImagesUpload(roomTypeGalleryUpload, roomTypeGalleryMemoryUpload, 'images', 6),
+  adminUploadRateLimiter,
+  handleMultipleImagesUpload(roomTypeGalleryMemoryUpload, 'images', 6),
   async (req, res, next) => {
     try {
       if (!req.files || req.files.length === 0) {
         return res.status(400).json({ message: 'Vui lòng chọn ít nhất một tệp ảnh để tải lên.' });
       }
-      if (isCloudinaryConfigured()) {
-        const imageUrls = await Promise.all(
-          req.files.map((file) => uploadBufferToCloudinary(file.buffer, 'room-types'))
-        );
-        return res.status(201).json({ image_urls: imageUrls });
+      const validated = [];
+      for (const file of req.files) {
+        const ext = detectImageExtension(file.buffer);
+        if (!ext) {
+          return res.status(400).json({
+            message: 'Nội dung tệp ảnh không hợp lệ hoặc bị giả mạo định dạng.',
+          });
+        }
+        validated.push({ file, ext });
       }
-      return res.status(201).json({
-        image_urls: req.files.map((file) => `/uploads/room-types/${file.filename}`),
-      });
+      const imageUrls = await Promise.all(
+        validated.map(({ file, ext }) => {
+          const filename = `room-type-${Date.now()}-${crypto.randomInt(100000, 999999)}${ext}`;
+          return persistValidatedImage(file, 'room-types', filename);
+        })
+      );
+      return res.status(201).json({ image_urls: imageUrls });
     } catch (error) {
       return next(error);
     }
@@ -186,19 +236,22 @@ router.post(
 router.post(
   '/avatar',
   authenticateToken,
-  handleSingleImageUpload(avatarUpload, avatarMemoryUpload),
+  avatarUploadRateLimiter,
+  handleSingleImageUpload(avatarMemoryUpload),
   async (req, res, next) => {
     try {
       if (!req.file) {
         return res.status(400).json({ message: 'Vui lòng chọn tệp ảnh để tải lên.' });
       }
-      if (isCloudinaryConfigured()) {
-        const imageUrl = await uploadBufferToCloudinary(req.file.buffer, 'avatars');
-        return res.status(201).json({ image_url: imageUrl });
+      const ext = detectImageExtension(req.file.buffer);
+      if (!ext) {
+        return res.status(400).json({
+          message: 'Nội dung tệp ảnh không hợp lệ hoặc bị giả mạo định dạng.',
+        });
       }
-      return res.status(201).json({
-        image_url: `/uploads/avatars/${req.file.filename}`,
-      });
+      const filename = `avatar-${req.user.id}-${Date.now()}${ext}`;
+      const imageUrl = await persistValidatedImage(req.file, 'avatars', filename);
+      return res.status(201).json({ image_url: imageUrl });
     } catch (error) {
       return next(error);
     }

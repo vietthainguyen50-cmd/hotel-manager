@@ -10,7 +10,7 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "seed": "node database/seed.js",
-    "test": "node --test tests/api.test.js tests/phase2.test.js tests/phase3.test.js tests/deploy-adapters.test.js"
+    "test": "node --test tests/api.test.js tests/phase2.test.js tests/phase3.test.js tests/deploy-adapters.test.js tests/security.test.js"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

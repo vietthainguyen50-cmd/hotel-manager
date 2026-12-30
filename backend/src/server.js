@@ -49,20 +49,34 @@ app.use(express.json({ limit: '1mb' }));
 const UPLOADS_DIR = process.env.UPLOADS_DIR
   ? path.resolve(process.env.UPLOADS_DIR)
   : path.join(__dirname, '../uploads');
-app.use('/uploads', express.static(UPLOADS_DIR));
+app.use(
+  '/uploads',
+  express.static(UPLOADS_DIR, {
+    setHeaders: (res) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; sandbox");
+    },
+  })
+);
 
 // Health check
 app.get('/api/health', async (req, res, next) => {
   try {
     await getDb();
-    res.json({
+    if (process.env.NODE_ENV === 'production') {
+      return res.json({
+        status: 'ok',
+        message: 'Hotel Manager API dang hoat dong',
+      });
+    }
+    return res.json({
       status: 'ok',
       message: 'Hotel Manager API dang hoat dong',
       database: isTursoEnabled() ? 'turso' : 'sqlite',
       uploads: isCloudinaryConfigured() ? 'cloudinary' : 'local',
     });
   } catch (error) {
-    next(error);
+    return next(error);
   }
 });
 
@@ -87,7 +101,18 @@ app.use((req, res) => {
 // Centralized error handler
 app.use((err, req, res, next) => {
   console.error('[API Error]', err);
-  res.status(err.statusCode || 500).json({
+  if (err.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400)) {
+    return res.status(400).json({
+      message: 'Dữ liệu JSON gửi lên không hợp lệ.',
+    });
+  }
+  const statusCode = Number(err.statusCode || err.status) || 500;
+  if (process.env.NODE_ENV === 'production' && statusCode >= 500) {
+    return res.status(500).json({
+      message: 'Đã xảy ra lỗi máy chủ nội bộ. Vui lòng thử lại sau.',
+    });
+  }
+  return res.status(statusCode).json({
     message: err.message || 'Đã xảy ra lỗi máy chủ nội bộ.',
   });
 });

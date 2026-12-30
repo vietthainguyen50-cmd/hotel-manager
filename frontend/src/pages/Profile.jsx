@@ -49,11 +49,12 @@ const PASSWORD_FIELDS = [
     id: 'profile-new-password',
     label: 'Mật khẩu mới',
     autoComplete: 'new-password',
-    hint: 'Tối thiểu 6 ký tự',
+    hint: 'Tối thiểu 8 ký tự',
     errorId: 'profile-new-password-error',
-    errorText: 'Mật khẩu mới phải có ít nhất 6 ký tự.',
+    errorText: 'Mật khẩu mới phải có ít nhất 8 ký tự.',
     enterKeyHint: 'next',
-    minLength: 6,
+    minLength: 8,
+    maxLength: 128,
   },
   {
     key: 'confirmPassword',
@@ -62,9 +63,10 @@ const PASSWORD_FIELDS = [
     autoComplete: 'new-password',
     hint: 'Nhập lại chính xác mật khẩu mới',
     errorId: 'profile-confirm-password-error',
-    errorText: 'Vui lòng nhập lại mật khẩu mới.',
+    errorText: 'Vui lòng nhập lại mật khẩu mới (ít nhất 8 ký tự).',
     enterKeyHint: 'done',
-    minLength: 6,
+    minLength: 8,
+    maxLength: 128,
   },
 ];
 
@@ -92,7 +94,7 @@ function ProfileAvatar({ avatarUrl, fullName, fallbackLetter }) {
 export default function Profile() {
   useDocumentTitle('Hồ sơ cá nhân — Aurora Hotel');
 
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, updateToken } = useAuth();
   const profileFormRef = useRef(null);
   const passwordFormRef = useRef(null);
   const avatarInputRef = useRef(null);
@@ -242,6 +244,9 @@ export default function Profile() {
         currentPassword: passwords.currentPassword,
         newPassword: passwords.newPassword,
       });
+      if (res.data?.token) {
+        updateToken(res.data.token);
+      }
       setPasswords({
         currentPassword: '',
         newPassword: '',

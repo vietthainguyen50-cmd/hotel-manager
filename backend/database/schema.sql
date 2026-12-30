@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1)),
   email_verified INTEGER NOT NULL DEFAULT 0 CHECK(email_verified IN (0, 1)),
   google_id TEXT,
+  token_version INTEGER NOT NULL DEFAULT 0,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 

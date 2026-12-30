@@ -210,6 +210,11 @@ async function handlePaymentWebhook(req, res, next) {
         ? String(rawRef).trim()
         : null;
 
+    if (!externalRef) {
+      return res.status(400).json({
+        message: 'Thiếu mã tham chiếu giao dịch (referenceCode hoặc transaction_id).',
+      });
+    }
     if (!Number.isInteger(bookingId) || bookingId < 1) {
       return res.status(400).json({
         message: 'Không xác định được mã đơn đặt phòng (DATPHONG<id>).',

@@ -195,7 +195,8 @@ export default function UserFormDialog({
                 name="password"
                 type={showPassword ? 'text' : 'password'}
                 required
-                minLength={6}
+                minLength={8}
+                maxLength={128}
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -203,7 +204,7 @@ export default function UserFormDialog({
                 className="form-control"
               />
               <div id="user-password-error" className="form-error-msg">
-                <span role="img" aria-label="Lỗi">!</span> Tối thiểu 6 ký tự.
+                <span role="img" aria-label="Lỗi">!</span> Tối thiểu 8 ký tự.
               </div>
             </div>
 

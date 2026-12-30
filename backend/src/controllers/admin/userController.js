@@ -62,8 +62,8 @@ async function createUser(req, res, next) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ message: 'Địa chỉ email không hợp lệ.' });
     }
-    if (password.length < 6) {
-      return res.status(400).json({ message: 'Mật khẩu phải có ít nhất 6 ký tự.' });
+    if (password.length < 8 || password.length > 128) {
+      return res.status(400).json({ message: 'Mật khẩu phải có từ 8 đến 128 ký tự.' });
     }
     if (!VALID_USER_ROLES.includes(role)) {
       return res.status(400).json({ message: 'Vai trò người dùng không hợp lệ.' });

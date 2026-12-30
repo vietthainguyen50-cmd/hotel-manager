@@ -11,6 +11,10 @@ const {
 const { sendBookingConfirmationEmail } = require('../utils/emailService');
 
 const VALID_PAYMENT_METHODS = ['cash', 'transfer', 'card'];
+const MAX_PENDING_BOOKINGS_PER_USER = Math.max(
+  1,
+  Number(process.env.MAX_PENDING_BOOKINGS_PER_USER) || 3
+);
 
 /**
  * POST /api/bookings
@@ -71,6 +75,18 @@ async function createBooking(req, res, next) {
     }
 
     const createdBooking = await withTransaction(async (db) => {
+      const pendingRow = await db.get(
+        "SELECT COUNT(*) AS count FROM bookings WHERE user_id = ? AND status = 'pending'",
+        [req.user.id]
+      );
+      if (Number(pendingRow?.count || 0) >= MAX_PENDING_BOOKINGS_PER_USER) {
+        const err = new Error(
+          `Bạn đang có quá nhiều đơn đặt phòng chờ duyệt (tối đa ${MAX_PENDING_BOOKINGS_PER_USER} đơn). Vui lòng hoàn tất thanh toán hoặc hủy bớt đơn cũ trước khi đặt thêm.`
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+
       const room = await db.get(
         `SELECT r.id, r.room_number, r.room_type_id, r.status, rt.base_price, rt.capacity, rt.name AS room_type_name
          FROM rooms r

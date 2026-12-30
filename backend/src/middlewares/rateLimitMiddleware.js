@@ -61,6 +61,48 @@ const emailVerificationRateLimiter = createRateLimiter({
   message: 'Bạn đã yêu cầu gửi email xác minh quá nhiều lần. Vui lòng thử lại sau 15 phút.',
 });
 
+const resetPasswordRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+  message: 'Bạn đã thử đặt lại mật khẩu quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+});
+
+const verifyEmailRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 15,
+  message: 'Bạn đã thử xác minh email quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+});
+
+const bookingCreateRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 15,
+  message: 'Bạn đã gửi quá nhiều yêu cầu đặt phòng liên tiếp. Vui lòng thử lại sau 15 phút.',
+});
+
+const voucherValidateRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  message: 'Bạn đã kiểm tra mã giảm giá quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+});
+
+const webhookRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 60,
+  message: 'Quá nhiều yêu cầu webhook trong thời gian ngắn. Vui lòng thử lại sau.',
+});
+
+const avatarUploadRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 10,
+  message: 'Bạn đã tải ảnh đại diện quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+});
+
+const adminUploadRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 30,
+  message: 'Bạn đã tải ảnh lên quá nhiều lần. Vui lòng thử lại sau 15 phút.',
+});
+
 module.exports = {
   createRateLimiter,
   loginRateLimiter,
@@ -68,4 +110,11 @@ module.exports = {
   chatRateLimiter,
   forgotPasswordRateLimiter,
   emailVerificationRateLimiter,
+  resetPasswordRateLimiter,
+  verifyEmailRateLimiter,
+  bookingCreateRateLimiter,
+  voucherValidateRateLimiter,
+  webhookRateLimiter,
+  avatarUploadRateLimiter,
+  adminUploadRateLimiter,
 };

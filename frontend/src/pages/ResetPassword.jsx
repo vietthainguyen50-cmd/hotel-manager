@@ -72,7 +72,7 @@ export default function ResetPassword() {
             Đặt lại mật khẩu
           </h1>
           <p className="mt-1.5 text-sm text-[#687176]">
-            Tạo mật khẩu mới có ít nhất 6 ký tự cho tài khoản Aurora Hotel của bạn.
+            Tạo mật khẩu mới có ít nhất 8 ký tự cho tài khoản Aurora Hotel của bạn.
           </p>
         </div>
 
@@ -163,7 +163,8 @@ export default function ResetPassword() {
                   name="newPassword"
                   type={showPassword ? 'text' : 'password'}
                   required
-                  minLength={6}
+                  minLength={8}
+                  maxLength={128}
                   autoComplete="new-password"
                   enterKeyHint="next"
                   value={newPassword}
@@ -172,7 +173,7 @@ export default function ResetPassword() {
                   className="form-control"
                 />
                 <div id="reset-new-password-error" className="form-error-msg">
-                  <span role="img" aria-label="Lỗi">!</span> Mật khẩu mới phải có ít nhất 6 ký tự.
+                  <span role="img" aria-label="Lỗi">!</span> Mật khẩu mới phải có ít nhất 8 ký tự.
                 </div>
               </div>
 
@@ -188,7 +189,8 @@ export default function ResetPassword() {
                   name="confirmPassword"
                   type={showPassword ? 'text' : 'password'}
                   required
-                  minLength={6}
+                  minLength={8}
+                  maxLength={128}
                   autoComplete="new-password"
                   enterKeyHint="done"
                   value={confirmPassword}
@@ -197,7 +199,7 @@ export default function ResetPassword() {
                   className="form-control"
                 />
                 <div id="reset-confirm-password-error" className="form-error-msg">
-                  <span role="img" aria-label="Lỗi">!</span> Vui lòng xác nhận mật khẩu (ít nhất 6 ký tự).
+                  <span role="img" aria-label="Lỗi">!</span> Vui lòng xác nhận mật khẩu (ít nhất 8 ký tự).
                 </div>
               </div>
 

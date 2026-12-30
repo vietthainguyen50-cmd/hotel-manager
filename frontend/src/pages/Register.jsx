@@ -209,14 +209,15 @@ export default function Register() {
               </button>
             </div>
             <span id="reg-password-hint" className="form-hint">
-              Tối thiểu 6 ký tự
+              Tối thiểu 8 ký tự
             </span>
             <input
               id="reg-password"
               name="password"
               type={showPassword ? 'text' : 'password'}
               required
-              minLength={6}
+              minLength={8}
+              maxLength={128}
               autoComplete="new-password"
               enterKeyHint="done"
               value={password}
@@ -226,7 +227,7 @@ export default function Register() {
               className="form-control"
             />
             <div id="reg-password-error" className="form-error-msg">
-              <span role="img" aria-label="Lỗi">!</span> Mật khẩu phải có tối thiểu 6 ký tự.
+              <span role="img" aria-label="Lỗi">!</span> Mật khẩu phải có tối thiểu 8 ký tự.
             </div>
           </div>
 

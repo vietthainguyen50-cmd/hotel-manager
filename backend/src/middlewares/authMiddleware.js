@@ -25,7 +25,7 @@ async function authenticateToken(req, res, next) {
     const decoded = jwt.verify(token, JWT_SECRET);
     const db = await getDb();
     const user = await db.get(
-      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
+      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, token_version, avatar_url, created_at FROM users WHERE id = ?',
       [decoded.id]
     );
 
@@ -36,6 +36,14 @@ async function authenticateToken(req, res, next) {
     if (Number(user.is_active) === 0) {
       return res.status(401).json({
         message: 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.',
+      });
+    }
+
+    const tokenVersion = Number(decoded.tv ?? 0);
+    const currentVersion = Number(user.token_version ?? 0);
+    if (tokenVersion !== currentVersion) {
+      return res.status(401).json({
+        message: 'Phiên đăng nhập đã hết hạn hoặc đã bị thu hồi. Vui lòng đăng nhập lại.',
       });
     }
 
@@ -79,12 +87,16 @@ async function optionalAuthenticateToken(req, res, next) {
     const decoded = jwt.verify(token, JWT_SECRET);
     const db = await getDb();
     const user = await db.get(
-      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, avatar_url, created_at FROM users WHERE id = ?',
+      'SELECT id, full_name, email, phone, role, is_active, email_verified, google_id, token_version, avatar_url, created_at FROM users WHERE id = ?',
       [decoded.id]
     );
 
     if (user && Number(user.is_active) !== 0) {
-      req.user = user;
+      const tokenVersion = Number(decoded.tv ?? 0);
+      const currentVersion = Number(user.token_version ?? 0);
+      if (tokenVersion === currentVersion) {
+        req.user = user;
+      }
     }
     return next();
   } catch {

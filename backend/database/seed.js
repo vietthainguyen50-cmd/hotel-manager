@@ -35,9 +35,22 @@ async function seed() {
   console.log('Dang khoi tao du lieu mau cho he thong khach san...');
 
   // 1. Tao tai khoan Admin, Le tan va Khach hang mau (idempotent)
-  const adminHash = await bcrypt.hash('123456', 10);
-  const staffHash = await bcrypt.hash('123456', 10);
-  const guestHash = await bcrypt.hash('123456', 10);
+  const isProd = process.env.NODE_ENV === 'production';
+  const allowInsecureSeed =
+    String(process.env.ALLOW_INSECURE_SEED || '').toLowerCase() === 'true';
+  const adminPassword = String(process.env.SEED_ADMIN_PASSWORD || '').trim();
+  const staffPassword = String(process.env.SEED_STAFF_PASSWORD || '').trim();
+  const guestPassword = String(process.env.SEED_GUEST_PASSWORD || '').trim();
+
+  if (isProd && !allowInsecureSeed && (!adminPassword || !staffPassword || !guestPassword)) {
+    throw new Error(
+      'Refusing to seed weak default passwords in production. Set SEED_ADMIN_PASSWORD, SEED_STAFF_PASSWORD, and SEED_GUEST_PASSWORD.'
+    );
+  }
+
+  const adminHash = await bcrypt.hash(adminPassword || '123456', 10);
+  const staffHash = await bcrypt.hash(staffPassword || '123456', 10);
+  const guestHash = await bcrypt.hash(guestPassword || '123456', 10);
 
   await db.run(
     `INSERT OR IGNORE INTO users (full_name, email, password_hash, phone, role, is_active, email_verified)
